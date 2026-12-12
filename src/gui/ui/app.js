@@ -1248,6 +1248,7 @@
     }
     if (u.state === 'error') {
       $('aboutUpdateState').textContent = `Update check failed: ${u.error || 'network error'}`;
+      $('btnInstallUpdate').disabled = false;
       showToast(u.error || 'Update failed', 'error');
       return;
     }
