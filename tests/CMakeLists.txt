@@ -12,7 +12,8 @@ target_include_directories(doctest SYSTEM INTERFACE ${doctest_SOURCE_DIR})
 
 add_executable(nullex_tests
     test_main.cpp
-    test_core.cpp)
+    test_core.cpp
+    test_crypto_json.cpp)
 
 target_link_libraries(nullex_tests PRIVATE nullex_core doctest::doctest)
 

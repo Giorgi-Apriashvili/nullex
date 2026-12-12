@@ -27,13 +27,18 @@ endif()
 
 add_library(nullex_core STATIC
     src/core/util.cpp
-    src/core/thread_pool.cpp)
+    src/core/thread_pool.cpp
+    src/core/json.cpp
+    src/core/crypto.cpp
+    src/core/secrets.cpp)
 target_include_directories(nullex_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(nullex_core PUBLIC cxx_std_23)
 target_compile_definitions(nullex_core PUBLIC
     NULLEX_VERSION="${PROJECT_VERSION}"
     $<$<PLATFORM_ID:Windows>:UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN>)
 target_link_libraries(nullex_core PUBLIC
+    $<$<PLATFORM_ID:Windows>:bcrypt>
+    $<$<PLATFORM_ID:Windows>:crypt32>
     $<$<PLATFORM_ID:Windows>:shell32>
     $<$<PLATFORM_ID:Windows>:ole32>)
 
