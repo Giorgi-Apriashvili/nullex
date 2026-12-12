@@ -87,6 +87,21 @@ std::optional<std::string> extract_irc_uri_arg() {
     return found;
 }
 
+bool has_cli_flag(std::wstring_view flag) {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return false;
+    bool found = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::wstring_view(argv[i]) == flag) {
+            found = true;
+            break;
+        }
+    }
+    LocalFree(argv);
+    return found;
+}
+
 std::optional<int> handle_cli_flags() {
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -121,12 +136,22 @@ public:
     explicit AppController(HINSTANCE inst) : instance_(inst) {}
 
     int run(int show_cmd) {
-        update::cleanup_old_binary();
         if (auto code = handle_cli_flags()) return *code;
 
+        const bool post_update = has_cli_flag(L"--post-update");
+
         // Single-instance guard: bring existing window to front and forward any irc:// URI.
+        // When relaunched by the updater (--post-update), wait briefly for the exiting old
+        // instance to finish flushing logs/WebView2 and release the mutex.
         HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\Nullex.SingleInstance.v1");
-        if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        bool already_running = mutex && GetLastError() == ERROR_ALREADY_EXISTS;
+        if (already_running && post_update) {
+            const DWORD wr = WaitForSingleObject(mutex, 10'000);
+            if (wr == WAIT_OBJECT_0 || wr == WAIT_ABANDONED) {
+                already_running = false;
+            }
+        }
+        if (already_running) {
             if (HWND existing = FindWindowW(window_class_name, nullptr)) {
                 if (auto uri = extract_irc_uri_arg()) {
                     COPYDATASTRUCT cds{};
@@ -144,9 +169,14 @@ public:
         struct MutexGuard {
             HANDLE h;
             ~MutexGuard() {
-                if (h) CloseHandle(h);
+                if (h) {
+                    ReleaseMutex(h);
+                    CloseHandle(h);
+                }
             }
         } mutex_guard{mutex};
+
+        update::cleanup_old_binary();
 
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         struct ComGuard {

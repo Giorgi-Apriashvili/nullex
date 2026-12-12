@@ -447,7 +447,7 @@ core::Result<std::filesystem::path> download_and_verify(const CheckResult& check
 core::Result<> apply_verified_update(const std::filesystem::path& verified_file, InstallMode mode) {
     if (mode == InstallMode::installer) {
         const std::wstring cmd =
-            std::format(L"\"{}\" /SILENT /SP- /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS",
+            std::format(L"\"{}\" /SILENT /SP- /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS /RELAUNCH",
                         verified_file.wstring());
         std::wstring mutable_cmd = cmd;
         STARTUPINFOW si{};
@@ -509,10 +509,11 @@ core::Result<> apply_verified_update(const std::filesystem::path& verified_file,
         return core::failf("cannot install updated executable: {}", core::win32_error_message(err));
     }
 
+    std::wstring relaunch_cmd = std::format(L"\"{}\" --post-update", self.wstring());
     STARTUPINFOW rsi{};
     rsi.cb = sizeof(rsi);
     PROCESS_INFORMATION rpi{};
-    if (CreateProcessW(self.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr,
+    if (CreateProcessW(self.c_str(), relaunch_cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
                        self.parent_path().c_str(), &rsi, &rpi)) {
         CloseHandle(rpi.hThread);
         CloseHandle(rpi.hProcess);

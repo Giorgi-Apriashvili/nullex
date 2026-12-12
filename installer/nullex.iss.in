@@ -68,8 +68,26 @@ Type: dirifempty; Name: "{app}\bin"
 
 [Run]
 Filename: "{app}\bin\nullex.exe"; Description: "Launch Nullex"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\bin\nullex.exe"; Parameters: "--post-update"; Flags: nowait skipifnotsilent; Check: ShouldRelaunchAfterSilent
 
 [Code]
+function ShouldRelaunchAfterSilent(): Boolean;
+var
+  I: Integer;
+  P: String;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    P := Uppercase(ParamStr(I));
+    if (P = '/RELAUNCH') or (P = '/RESTARTAPPLICATIONS') then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
 function WebView2Installed(): Boolean;
 var
   Version: string;
