@@ -25,17 +25,22 @@ else()
     option(NULLEX_BUILD_TESTS "Build the Nullex unit and integration tests" OFF)
 endif()
 
-add_library(nullex_core INTERFACE)
-target_include_directories(nullex_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_compile_features(nullex_core INTERFACE cxx_std_23)
-target_compile_definitions(nullex_core INTERFACE
+add_library(nullex_core STATIC
+    src/core/util.cpp
+    src/core/thread_pool.cpp)
+target_include_directories(nullex_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_features(nullex_core PUBLIC cxx_std_23)
+target_compile_definitions(nullex_core PUBLIC
     NULLEX_VERSION="${PROJECT_VERSION}"
     $<$<PLATFORM_ID:Windows>:UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN>)
+target_link_libraries(nullex_core PUBLIC
+    $<$<PLATFORM_ID:Windows>:shell32>
+    $<$<PLATFORM_ID:Windows>:ole32>)
 
 if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-    target_compile_options(nullex_core INTERFACE /W4 /permissive- /utf-8 /EHsc)
+    target_compile_options(nullex_core PUBLIC /W4 /permissive- /utf-8 /EHsc)
 else()
-    target_compile_options(nullex_core INTERFACE -Wall -Wextra -Wpedantic)
+    target_compile_options(nullex_core PUBLIC -Wall -Wextra -Wpedantic)
 endif()
 
 if(NULLEX_BUILD_TESTS)
