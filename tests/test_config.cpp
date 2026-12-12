@@ -23,6 +23,7 @@ TEST_CASE("Config defaults, presets, and atomic save/load round-trip") {
     CHECK(cfg->networks[0].tls == true);
     CHECK(cfg->ui.font_family == "Geist Mono");
     CHECK(cfg->ui.mono_ui == false);
+    CHECK(cfg->ui.theme == "carbon");
 
     // Modify and persist.
     cfg->networks[0].nick = "giorgi";
@@ -32,6 +33,7 @@ TEST_CASE("Config defaults, presets, and atomic save/load round-trip") {
     cfg->ui.compact_mode = true;
     cfg->ui.font_family = "Cascadia Mono";
     cfg->ui.mono_ui = true;
+    cfg->ui.theme = "slate";
     cfg->ui.font_size = 14;
     cfg->ui.highlight_words = {"nullex", "release"};
     REQUIRE(cfg->save(file).has_value());
@@ -48,6 +50,7 @@ TEST_CASE("Config defaults, presets, and atomic save/load round-trip") {
     CHECK(loaded->ui.compact_mode == true);
     CHECK(loaded->ui.font_family == "Cascadia Mono");
     CHECK(loaded->ui.mono_ui == true);
+    CHECK(loaded->ui.theme == "slate");
     CHECK(loaded->ui.font_size == 14);
     REQUIRE(loaded->ui.highlight_words.size() == 2);
 

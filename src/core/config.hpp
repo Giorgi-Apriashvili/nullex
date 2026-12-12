@@ -50,6 +50,7 @@ struct UiConfig {
     bool auto_check_updates = true;
     std::string font_family = "Geist Mono";
     bool mono_ui = false;
+    std::string theme = "carbon";
     std::string fallback_encoding = "windows-1252";
     int font_size = 13;
     int sidebar_width = 248;

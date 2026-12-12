@@ -43,22 +43,29 @@ constexpr UINT tray_id_update = 1002;
 constexpr UINT tray_id_quit = 1003;
 
 constexpr ULONG_PTR copydata_irc_uri = 0x4E554C58; // 'NULX'
-constexpr COLORREF obsidian_bg = RGB(4, 6, 11);
-constexpr COLORREF obsidian_border = RGB(27, 34, 48);
 constexpr COLORREF fg_caption = RGB(243, 246, 248);
 
-void apply_win11_dark_chrome(HWND hwnd) {
+struct ChromePalette {
+    COLORREF caption;
+    COLORREF border;
+};
+
+ChromePalette palette_for_theme(std::string_view theme) {
+    if (theme == "obsidian") return {RGB(4, 6, 11), RGB(24, 32, 48)};
+    if (theme == "slate") return {RGB(24, 28, 38), RGB(49, 59, 80)};
+    return {RGB(15, 18, 25), RGB(38, 47, 66)}; // carbon (default)
+}
+
+void apply_win11_dark_chrome(HWND hwnd, std::string_view theme) {
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 
     const DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_ROUND;
     DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
 
-    const COLORREF caption = obsidian_bg;
-    DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
-
-    const COLORREF border = obsidian_border;
-    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border, sizeof(border));
+    const auto pal = palette_for_theme(theme);
+    DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &pal.caption, sizeof(pal.caption));
+    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &pal.border, sizeof(pal.border));
 
     const COLORREF text = fg_caption;
     DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &text, sizeof(text));
@@ -161,7 +168,8 @@ public:
         wc.hIconSm = static_cast<HICON>(
             LoadImageW(instance_, MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.hbrBackground = CreateSolidBrush(obsidian_bg);
+        const auto pal = palette_for_theme(cfg.ui.theme);
+        wc.hbrBackground = CreateSolidBrush(pal.caption);
         wc.lpszClassName = window_class_name;
         RegisterClassExW(&wc);
 
@@ -177,7 +185,7 @@ public:
             return 1;
         }
 
-        apply_win11_dark_chrome(hwnd_);
+        apply_win11_dark_chrome(hwnd_, cfg.ui.theme);
         tray_.add(hwnd_, wc.hIconSm ? wc.hIconSm : wc.hIcon, wc.hIcon, L"Nullex — Pure IRC Relay");
 
         manager_->set_callbacks(
@@ -190,7 +198,7 @@ public:
 
         WebViewHost::Options wv_opts;
         wv_opts.user_data_dir = (core::local_app_data_dir() / L"webview2").wstring();
-        wv_opts.background = obsidian_bg;
+        wv_opts.background = pal.caption;
         if (auto dev_dir = core::getenv_utf8("NULLEX_DEV_UI_DIR"); dev_dir && !dev_dir->empty()) {
             wv_opts.dev_ui_dir = core::to_wide(*dev_dir);
         }
@@ -551,6 +559,10 @@ private:
         parsed->ui.window_w = cur.window_w;
         parsed->ui.window_h = cur.window_h;
         parsed->ui.window_maximized = cur.window_maximized;
+        if (hwnd_) {
+            apply_win11_dark_chrome(hwnd_, parsed->ui.theme);
+            webview_.set_background(palette_for_theme(parsed->ui.theme).caption);
+        }
         (void)manager_->update_ui_config(std::move(parsed->ui));
     }
 

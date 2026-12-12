@@ -28,6 +28,7 @@ public:
 
     HRESULT start(HWND hwnd, Options options, OnMessage on_message, OnReady on_ready);
     void resize(const RECT& bounds);
+    void set_background(COLORREF color);
     void post_json(const std::string& json);
     void focus();
     void close();

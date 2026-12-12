@@ -97,6 +97,7 @@
     update: null,
     updateDismissed: false,
     searchReqId: 0,
+    pendingTheme: 'carbon',
     complete: { open: false, items: [], idx: 0, start: 0, end: 0 },
     palette: { items: [], idx: 0 },
   };
@@ -129,9 +130,15 @@
     return `"${clean}", "Geist Mono", "Cascadia Mono", Consolas, "Segoe UI Symbol", "Segoe UI Emoji", monospace`;
   };
 
+  const applyThemeAttr = (theme) => {
+    const t = theme === 'slate' || theme === 'obsidian' ? theme : 'carbon';
+    document.documentElement.dataset.theme = t;
+  };
+
   // --- Layout & Config Application ---
   const applyUiConfig = () => {
     const ui = state.config.ui || {};
+    applyThemeAttr(ui.theme || 'carbon');
     document.documentElement.style.setProperty('--font-mono', cssFontStack(ui.fontFamily));
     document.documentElement.style.setProperty('--msg-size', `${ui.fontSize || 13}px`);
     document.documentElement.style.setProperty('--sidebar-w', `${ui.sidebarWidth || 248}px`);
@@ -951,8 +958,22 @@
     pv.style.fontSize = `${Math.max(10, Math.min(22, Number($('setFontSize').value) || 13))}px`;
   };
 
+  const selectThemeCard = (theme) => {
+    state.pendingTheme = theme === 'slate' || theme === 'obsidian' ? theme : 'carbon';
+    document.querySelectorAll('.theme-card').forEach((c) => {
+      c.classList.toggle('active', c.dataset.themePick === state.pendingTheme);
+    });
+    applyThemeAttr(state.pendingTheme);
+  };
+
+  const closeSettingsModal = (revert = true) => {
+    $('settingsModal').classList.add('hidden');
+    if (revert) applyThemeAttr((state.config.ui && state.config.ui.theme) || 'carbon');
+  };
+
   const openSettingsModal = (tab = 'appearance') => {
     const ui = state.config.ui || {};
+    selectThemeCard(ui.theme || 'carbon');
     $('setFontFilter').value = '';
     populateFontPicker(ui.fontFamily || 'Geist Mono');
     $('setMonoUi').checked = !!ui.monoUi;
@@ -987,6 +1008,7 @@
 
   const saveSettings = () => {
     const ui = Object.assign({}, state.config.ui || {}, {
+      theme: state.pendingTheme || 'carbon',
       fontFamily: $('setFontFamily').value || 'Geist Mono',
       monoUi: $('setMonoUi').checked,
       compactMode: $('setCompact').checked,
@@ -1380,7 +1402,16 @@
 
     // Modals, palette, updates
     document.querySelectorAll('.modal-close').forEach((b) => {
-      b.onclick = () => $(b.dataset.close).classList.add('hidden');
+      b.onclick = () => {
+        if (b.dataset.close === 'settingsModal') closeSettingsModal(true);
+        else $(b.dataset.close).classList.add('hidden');
+      };
+    });
+    $('settingsModal').onclick = (e) => {
+      if (e.target === $('settingsModal')) closeSettingsModal(true);
+    };
+    document.querySelectorAll('.theme-card').forEach((c) => {
+      c.onclick = () => selectThemeCard(c.dataset.themePick);
     });
     document.querySelectorAll('.settings-tab').forEach((b) => {
       b.onclick = () => switchSettingsTab(b.dataset.tab);
@@ -1408,7 +1439,7 @@
     $('btnCheckUpdateNow').onclick = () => post({ type: 'checkUpdate' });
     $('btnInstallUpdate').onclick = () => post({ type: 'installUpdate' });
     $('btnSettingsInstallUpdate').onclick = () => {
-      $('settingsModal').classList.add('hidden');
+      closeSettingsModal(true);
       $('updateBanner').classList.remove('hidden');
       post({ type: 'installUpdate' });
     };
@@ -1475,7 +1506,7 @@
         } else if (!$('serverListModal').classList.contains('hidden')) {
           $('serverListModal').classList.add('hidden');
         } else if (!$('settingsModal').classList.contains('hidden')) {
-          $('settingsModal').classList.add('hidden');
+          closeSettingsModal(true);
         } else if (!$('searchDrawer').classList.contains('hidden')) {
           closeSearchDrawer();
         }

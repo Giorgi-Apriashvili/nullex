@@ -258,6 +258,16 @@ void WebViewHost::resize(const RECT& bounds) {
     if (controller_) controller_->put_Bounds(bounds);
 }
 
+void WebViewHost::set_background(COLORREF color) {
+    options_.background = color;
+    if (!controller_) return;
+    ComPtr<ICoreWebView2Controller2> ctrl2;
+    if (SUCCEEDED(controller_.As(&ctrl2)) && ctrl2) {
+        COREWEBVIEW2_COLOR bg{255, GetRValue(color), GetGValue(color), GetBValue(color)};
+        ctrl2->put_DefaultBackgroundColor(bg);
+    }
+}
+
 void WebViewHost::post_json(const std::string& json) {
     if (!webview_) return;
     const std::wstring wide = core::to_wide(json);
