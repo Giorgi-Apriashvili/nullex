@@ -81,6 +81,26 @@ if(WIN32)
     target_link_libraries(nullex_gui PUBLIC nullex_core
         "${webview2_SOURCE_DIR}/build/native/x64/WebView2LoaderStatic.lib"
         dwmapi shlwapi user32 gdi32 ole32 oleaut32 advapi32 version)
+
+    configure_file(cmake/version.rc.in "${CMAKE_BINARY_DIR}/version.rc" @ONLY)
+
+    set(NULLEX_UI_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/ui/index.html"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/ui/app.css"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/ui/app.js"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/ui/logo.svg")
+
+    add_executable(nullex WIN32
+        src/gui/main.cpp
+        src/gui/nullex.rc)
+    target_link_libraries(nullex PRIVATE nullex_gui)
+    target_include_directories(nullex PRIVATE "${CMAKE_BINARY_DIR}")
+    set_source_files_properties(src/gui/nullex.rc PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/version.rc;${CMAKE_CURRENT_SOURCE_DIR}/src/gui/nullex.ico;${CMAKE_CURRENT_SOURCE_DIR}/src/nullex.manifest;${CMAKE_CURRENT_SOURCE_DIR}/LICENSE;${NULLEX_UI_FILES}")
+    target_link_options(nullex PRIVATE /MANIFEST:NO)
+
+    install(TARGETS nullex RUNTIME DESTINATION bin)
+    install(FILES LICENSE DESTINATION .)
 endif()
 
 if(NULLEX_BUILD_TESTS)

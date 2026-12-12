@@ -1,0 +1,12 @@
+#include <winuser.h>
+
+#include "version.rc"
+
+1 ICON "nullex.ico"
+1 RT_MANIFEST "../nullex.manifest"
+
+UI_INDEX_HTML RCDATA "ui/index.html"
+UI_APP_CSS    RCDATA "ui/app.css"
+UI_APP_JS     RCDATA "ui/app.js"
+UI_LOGO_SVG   RCDATA "ui/logo.svg"
+NULLEX_LICENSE RCDATA "../../LICENSE"

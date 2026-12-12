@@ -1,0 +1,1296 @@
+(() => {
+  'use strict';
+
+  const post = (msg) => {
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage(msg);
+    }
+  };
+
+  // Dark-calibrated readable nick palette (16 slots matching C++ nick_color_index).
+  const NICK_COLORS = [
+    '#8efac4', '#72d5ff', '#f5c26b', '#d09eff',
+    '#ff8ea1', '#7ce8c8', '#9db8ff', '#f7a572',
+    '#b5f279', '#67e4f2', '#f29be0', '#ffd27d',
+    '#8cd9a8', '#99c2ff', '#ff9e85', '#c7b8ff',
+  ];
+
+  // mIRC 0..15 palette calibrated for dark obsidian contrast.
+  const MIRC_COLORS = [
+    '#f3f6f8', '#606c80', '#5a8dee', '#5ad48a',
+    '#ff6b81', '#d97b66', '#c58af9', '#f2a65a',
+    '#f7dc6f', '#8efac4', '#4cd4c0', '#67e8f9',
+    '#7aa2f7', '#f28cd0', '#9aa6b8', '#cfd7e3',
+  ];
+
+  const SLASH_COMMANDS = [
+    { cmd: '/join', hint: '#channel [key]' },
+    { cmd: '/part', hint: '[#channel] [reason]' },
+    { cmd: '/msg', hint: '<target> <message>' },
+    { cmd: '/query', hint: '<nick> [message]' },
+    { cmd: '/me', hint: '<action>' },
+    { cmd: '/notice', hint: '<target> <message>' },
+    { cmd: '/nick', hint: '<new_nick>' },
+    { cmd: '/topic', hint: '[new topic]' },
+    { cmd: '/whois', hint: '<nick>' },
+    { cmd: '/who', hint: '[#channel|mask]' },
+    { cmd: '/invite', hint: '<nick> [#channel]' },
+    { cmd: '/kick', hint: '<nick> [reason]' },
+    { cmd: '/ban', hint: '<nick|mask>' },
+    { cmd: '/unban', hint: '<mask>' },
+    { cmd: '/op', hint: '<nick>' },
+    { cmd: '/deop', hint: '<nick>' },
+    { cmd: '/voice', hint: '<nick>' },
+    { cmd: '/devoice', hint: '<nick>' },
+    { cmd: '/mode', hint: '[target] <modes>' },
+    { cmd: '/away', hint: '[reason]' },
+    { cmd: '/back', hint: 'clear away status' },
+    { cmd: '/chathistory', hint: '[count]' },
+    { cmd: '/ignore', hint: '<nick>' },
+    { cmd: '/unignore', hint: '<nick>' },
+    { cmd: '/ctcp', hint: '<nick> <CMD>' },
+    { cmd: '/raw', hint: '<IRC wire line>' },
+    { cmd: '/clear', hint: 'clear active buffer' },
+    { cmd: '/close', hint: 'close active buffer' },
+    { cmd: '/reconnect', hint: 'reconnect server' },
+    { cmd: '/disconnect', hint: 'disconnect server' },
+    { cmd: '/quit', hint: '[message]' },
+    { cmd: '/help', hint: 'show command list' },
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+
+  const state = {
+    version: '0.1.0',
+    webviewVersion: '',
+    installMode: 'portable',
+    license: '',
+    config: { networks: [], ui: {} },
+    presets: [],
+    hasSecrets: {},
+    networks: new Map(), // id -> snapshot
+    networkOrder: [],
+    activeNet: '',
+    activeTarget: '*status',
+    messages: new Map(), // "net\0target" -> entry[]
+    members: new Map(),  // "net\0target" -> member[]
+    history: new Map(),  // "net\0target" -> { items: [], idx: 0 }
+    stickToBottom: true,
+    sidebarVisible: true,
+    membersVisible: true,
+    update: null,
+    updateDismissed: false,
+    searchReqId: 0,
+    complete: { open: false, items: [], idx: 0, start: 0, end: 0 },
+    palette: { items: [], idx: 0 },
+  };
+
+  const bufKey = (net, target) => `${net}\0${target.toLowerCase()}`;
+
+  const formatTime = (ms) => {
+    const d = new Date(ms);
+    const pad = (v) => String(v).padStart(2, '0');
+    const sec = state.config.ui && state.config.ui.timestampSeconds;
+    return sec
+      ? `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+      : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const fmtBytes = (b) => {
+    if (!b || b < 1024) return `${b || 0} B`;
+    if (b < 1048576) return `${(b / 1024).toFixed(1)} KB`;
+    return `${(b / 1048576).toFixed(1)} MB`;
+  };
+
+  const showToast = (text, level = 'info') => {
+    const t = el('div', `toast ${level === 'error' ? 'error' : ''}`, text);
+    $('toastStack').appendChild(t);
+    setTimeout(() => t.remove(), 4200);
+  };
+
+  // --- Layout & Config Application ---
+  const applyUiConfig = () => {
+    const ui = state.config.ui || {};
+    document.documentElement.style.setProperty('--msg-size', `${ui.fontSize || 13}px`);
+    document.documentElement.style.setProperty('--sidebar-w', `${ui.sidebarWidth || 248}px`);
+    document.documentElement.style.setProperty('--members-w', `${ui.membersWidth || 224}px`);
+
+    const feed = $('messageFeed');
+    feed.classList.toggle('compact', !!ui.compactMode);
+    feed.classList.toggle('no-ts', ui.showTimestamps === false);
+
+    state.membersVisible = ui.showMembersPanel !== false;
+    updateShellGrid();
+  };
+
+  const updateShellGrid = () => {
+    const app = $('app');
+    const net = state.networks.get(state.activeNet);
+    const buf = net && (net.buffers || []).find((b) => b.name.toLowerCase() === state.activeTarget.toLowerCase());
+    const showMembers = state.membersVisible && buf && buf.isChannel;
+    app.classList.toggle('no-sidebar', !state.sidebarVisible);
+    app.classList.toggle('no-members', !showMembers);
+    $('btnToggleSidebar').classList.toggle('active', state.sidebarVisible);
+    $('btnToggleMembers').classList.toggle('active', showMembers);
+  };
+
+  // --- Sidebar Network Tree ---
+  const renderSidebar = () => {
+    const tree = $('networkTree');
+    tree.innerHTML = '';
+
+    for (const netId of state.networkOrder) {
+      const net = state.networks.get(netId);
+      if (!net) continue;
+
+      const group = el('div', 'net-group');
+      const head = el('div', 'net-header');
+      head.appendChild(el('span', `status-dot ${net.error ? 'error' : net.state}`));
+      head.appendChild(el('span', 'net-name', net.name || net.host));
+      const editBtn = el('button', 'net-edit', '\u270e');
+      editBtn.title = 'Edit network';
+      editBtn.onclick = (e) => {
+        e.stopPropagation();
+        openNetworkModal(netId);
+      };
+      head.appendChild(editBtn);
+      head.onclick = () => selectBuffer(netId, '*status');
+      head.oncontextmenu = (e) => {
+        e.preventDefault();
+        openContextMenu(e.clientX, e.clientY, [
+          net.state === 'connected' || net.state === 'connecting' || net.state === 'registering'
+            ? { label: 'Disconnect', action: () => post({ type: 'disconnect', net: netId }) }
+            : { label: 'Connect', action: () => post({ type: 'connect', net: netId }) },
+          { label: 'Join channel...', action: () => promptJoin(netId) },
+          { label: 'Edit network...', action: () => openNetworkModal(netId) },
+        ]);
+      };
+      group.appendChild(head);
+
+      const buffers = net.buffers || [{ name: '*status', isChannel: false }];
+      for (const b of buffers) {
+        const isActive = state.activeNet === netId && state.activeTarget.toLowerCase() === b.name.toLowerCase();
+        const isStatus = b.name === '*status';
+        const row = el(
+          'div',
+          `buf-item${isActive ? ' active' : ''}${b.unread > 0 ? ' unread' : ''}${b.isChannel && !b.joined ? ' parted' : ''}`
+        );
+        const sigil = isStatus ? '\u2318' : b.isChannel ? '#' : '@';
+        row.appendChild(el('span', 'buf-sigil', sigil));
+        row.appendChild(el('span', 'buf-name', isStatus ? 'status' : b.isChannel ? b.name.replace(/^[#&]/, '') : b.name));
+
+        if (b.mentions > 0) {
+          row.appendChild(el('span', 'badge-mention', String(b.mentions)));
+        } else if (b.unread > 0) {
+          row.appendChild(el('span', 'badge-unread'));
+        }
+
+        row.onclick = () => selectBuffer(netId, b.name);
+        row.oncontextmenu = (e) => {
+          e.preventDefault();
+          const items = [{ label: 'Clear messages', action: () => post({ type: 'clearBuffer', net: netId, target: b.name }) }];
+          if (!isStatus) {
+            if (b.isChannel && !b.joined) {
+              items.unshift({ label: `Rejoin ${b.name}`, action: () => post({ type: 'send', net: netId, target: '*status', text: `/join ${b.name}` }) });
+            }
+            items.push({ label: b.isChannel ? 'Part & close' : 'Close query', danger: true, action: () => post({ type: 'closeBuffer', net: netId, target: b.name }) });
+          }
+          openContextMenu(e.clientX, e.clientY, items);
+        };
+        group.appendChild(row);
+      }
+
+      tree.appendChild(group);
+    }
+  };
+
+  // --- Header & Empty State ---
+  const renderHeader = () => {
+    const net = state.networks.get(state.activeNet);
+    if (!net) {
+      $('headerSigil').textContent = '\u2318';
+      $('headerTitle').textContent = 'Nullex';
+      $('headerModes').classList.add('hidden');
+      $('headerTopic').textContent = '';
+      $('connDot').className = 'status-dot';
+      $('connLabel').textContent = 'Offline';
+      $('composerNick').textContent = 'nullex';
+      $('composerTls').textContent = '';
+      $('emptyHero').classList.remove('hidden');
+      $('btnHeroConnect').classList.add('hidden');
+      updateShellGrid();
+      return;
+    }
+
+    const buf = (net.buffers || []).find((b) => b.name.toLowerCase() === state.activeTarget.toLowerCase());
+    const isStatus = state.activeTarget === '*status';
+    $('headerSigil').textContent = isStatus ? '\u2318' : buf && buf.isChannel ? '#' : '@';
+    $('headerTitle').textContent = isStatus ? `${net.name} \u00b7 Status` : state.activeTarget.replace(/^[#&]/, '');
+
+    if (buf && buf.modes) {
+      $('headerModes').textContent = `+${buf.modes}`;
+      $('headerModes').classList.remove('hidden');
+    } else {
+      $('headerModes').classList.add('hidden');
+    }
+    $('headerTopic').textContent = (buf && buf.topic) || '';
+    $('headerTopic').title = (buf && buf.topic) || '';
+
+    $('connDot').className = `status-dot ${net.error ? 'error' : net.state}`;
+    const lat = typeof net.latencyMs === 'number' && net.latencyMs >= 0 ? ` \u00b7 ${net.latencyMs}ms` : '';
+    const stateLabel = net.state === 'connected' ? `Connected${lat}` : net.state;
+    $('connLabel').textContent = stateLabel;
+    $('composerNick').textContent = net.nick || 'nullex';
+
+    if (net.tlsProtocol) {
+      $('composerTls').textContent = `${net.tlsProtocol} ${net.tlsCipher || ''} ${net.tlsVerified ? '\u2713' : '(unverified)'}`;
+    } else if (net.state === 'connected') {
+      $('composerTls').textContent = 'Plaintext';
+    } else {
+      $('composerTls').textContent = `${net.host}:${net.port}`;
+    }
+
+    const msgs = state.messages.get(bufKey(state.activeNet, state.activeTarget)) || [];
+    const showHero = isStatus && net.state === 'disconnected' && msgs.length === 0;
+    $('emptyHero').classList.toggle('hidden', !showHero);
+    $('btnHeroConnect').classList.remove('hidden');
+    $('btnHeroConnect').textContent = `Connect to ${net.name}`;
+    updateShellGrid();
+  };
+
+  // --- Rich Text & Message Feed Rendering ---
+  const appendLinkedText = (parent, text) => {
+    const re = /(https?:\/\/[^\s<>()]+|ircs?:\/\/[^\s<>()]+|(?:^|\s)(#[a-zA-Z0-9_.\-+]+))/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const full = m[0];
+      const idx = m.index;
+      if (m[2]) {
+        const leadingSpace = full.length - m[2].length;
+        if (idx + leadingSpace > last) parent.appendChild(document.createTextNode(text.slice(last, idx + leadingSpace)));
+        const chan = m[2];
+        const a = el('span', 'msg-chan-link', chan);
+        a.onclick = () => post({ type: 'send', net: state.activeNet, target: '*status', text: `/join ${chan}` });
+        parent.appendChild(a);
+        last = idx + full.length;
+      } else {
+        if (idx > last) parent.appendChild(document.createTextNode(text.slice(last, idx)));
+        let url = full.replace(/[.,!?;:]+$/, '');
+        const trailing = full.slice(url.length);
+        const a = el('a', 'msg-link', url);
+        a.href = '#';
+        a.onclick = (e) => {
+          e.preventDefault();
+          post({ type: 'openExternal', url });
+        };
+        parent.appendChild(a);
+        if (trailing) parent.appendChild(document.createTextNode(trailing));
+        last = idx + full.length;
+      }
+    }
+    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+  };
+
+  const renderSpans = (container, entry) => {
+    const spans = entry.spans && entry.spans.length ? entry.spans : [{ t: entry.text || '' }];
+    for (const sp of spans) {
+      const cls = [];
+      if (sp.b) cls.push('irc-b');
+      if (sp.i) cls.push('irc-i');
+      if (sp.u) cls.push('irc-u');
+      if (sp.s) cls.push('irc-s');
+      if (sp.m) cls.push('irc-m');
+      const node = el('span', cls.join(' '));
+      if (sp.fgh) node.style.color = sp.fgh;
+      else if (typeof sp.fg === 'number' && sp.fg >= 0 && sp.fg < MIRC_COLORS.length) {
+        node.style.color = MIRC_COLORS[sp.fg];
+      }
+      if (sp.bgh) node.style.background = sp.bgh;
+      else if (typeof sp.bg === 'number' && sp.bg >= 0 && sp.bg < MIRC_COLORS.length) {
+        node.style.background = MIRC_COLORS[sp.bg];
+      }
+      appendLinkedText(node, sp.t || '');
+      container.appendChild(node);
+    }
+  };
+
+  const shouldHideEvent = (e) => {
+    const ui = state.config.ui || {};
+    if (ui.showJoinPart === false && (e.kind === 'join' || e.kind === 'part' || e.kind === 'quit')) {
+      return true;
+    }
+    return false;
+  };
+
+  const buildMessageRow = (entry, prev) => {
+    const isEvent = ['system', 'join', 'part', 'quit', 'kick', 'nick', 'topic', 'mode', 'error'].includes(entry.kind);
+    const compact = !!(state.config.ui && state.config.ui.compactMode);
+    const grouped =
+      !compact &&
+      !isEvent &&
+      prev &&
+      prev.kind === entry.kind &&
+      entry.kind === 'message' &&
+      prev.sender === entry.sender &&
+      Math.abs(entry.ts - prev.ts) < 300000;
+
+    const row = el(
+      'div',
+      `msg-row${grouped ? ' grouped' : ''}${entry.highlight ? ' highlight' : ''}${entry.self ? ' self' : ''}${isEvent ? ' event-row' : ''}${entry.kind === 'error' ? ' error-row' : ''}`
+    );
+
+    row.appendChild(el('span', 'msg-ts', formatTime(entry.ts)));
+
+    if (compact) {
+      const head = el('div', 'msg-head');
+      if (!isEvent && entry.sender) {
+        if (entry.prefix) head.appendChild(el('span', 'msg-prefix', entry.prefix));
+        const nick = el('span', 'msg-nick', entry.kind === 'action' ? `* ${entry.sender}` : entry.sender);
+        nick.style.color = NICK_COLORS[entry.color % NICK_COLORS.length];
+        nick.onclick = () => insertMention(entry.sender);
+        head.appendChild(nick);
+      } else {
+        head.appendChild(el('span', 'muted mono small', entry.kind === 'error' ? '!' : '\u2022'));
+      }
+      row.appendChild(head);
+    }
+
+    const bodyWrap = el('div', 'msg-body-wrap');
+    if (!compact && !grouped && !isEvent && entry.sender) {
+      const head = el('div', 'msg-head');
+      if (entry.prefix) head.appendChild(el('span', 'msg-prefix', entry.prefix));
+      const nick = el('span', 'msg-nick', entry.sender);
+      nick.style.color = NICK_COLORS[entry.color % NICK_COLORS.length];
+      nick.onclick = () => insertMention(entry.sender);
+      head.appendChild(nick);
+      if (entry.kind === 'notice') head.appendChild(el('span', 'pill mono', 'NOTICE'));
+      bodyWrap.appendChild(head);
+    }
+
+    const textEl = el(
+      'div',
+      `msg-text${entry.kind === 'action' ? ' msg-action' : ''}${entry.kind === 'notice' ? ' msg-notice' : ''}`
+    );
+    if (!compact && entry.kind === 'action') {
+      const star = el('span', 'msg-nick', `* ${entry.sender} `);
+      star.style.color = NICK_COLORS[entry.color % NICK_COLORS.length];
+      textEl.appendChild(star);
+    }
+    renderSpans(textEl, entry);
+    bodyWrap.appendChild(textEl);
+    row.appendChild(bodyWrap);
+
+    row.oncontextmenu = (e) => {
+      e.preventDefault();
+      const items = [
+        { label: 'Copy message', action: () => navigator.clipboard && navigator.clipboard.writeText(entry.text || '') },
+      ];
+      if (entry.sender) {
+        items.push({ label: `Mention ${entry.sender}`, action: () => insertMention(entry.sender) });
+        items.push({ label: `Open DM with ${entry.sender}`, action: () => post({ type: 'openQuery', net: state.activeNet, nick: entry.sender }) });
+        items.push({ label: `Whois ${entry.sender}`, action: () => post({ type: 'send', net: state.activeNet, target: state.activeTarget, text: `/whois ${entry.sender}` }) });
+      }
+      openContextMenu(e.clientX, e.clientY, items);
+    };
+    return row;
+  };
+
+  const renderFeed = () => {
+    const feed = $('messageFeed');
+    const list = state.messages.get(bufKey(state.activeNet, state.activeTarget)) || [];
+    const frag = document.createDocumentFragment();
+    let prev = null;
+    for (const entry of list) {
+      if (shouldHideEvent(entry)) continue;
+      frag.appendChild(buildMessageRow(entry, prev));
+      prev = entry;
+    }
+    feed.innerHTML = '';
+    feed.appendChild(frag);
+    if (state.stickToBottom) {
+      feed.scrollTop = feed.scrollHeight;
+      $('btnJumpLatest').classList.add('hidden');
+    }
+  };
+
+  const appendEntryToFeed = (entry) => {
+    const key = bufKey(entry.net, entry.target);
+    let list = state.messages.get(key);
+    if (!list) {
+      list = [];
+      state.messages.set(key, list);
+    }
+    const prev = list.length ? list[list.length - 1] : null;
+    list.push(entry);
+    if (list.length > 4000) list.shift();
+
+    if (entry.net !== state.activeNet || entry.target.toLowerCase() !== state.activeTarget.toLowerCase()) {
+      return;
+    }
+    if (shouldHideEvent(entry)) return;
+    $('emptyHero').classList.add('hidden');
+    const feed = $('messageFeed');
+    feed.appendChild(buildMessageRow(entry, prev));
+    if (feed.children.length > 4000) feed.removeChild(feed.firstChild);
+    if (state.stickToBottom) {
+      feed.scrollTop = feed.scrollHeight;
+    } else {
+      $('btnJumpLatest').classList.remove('hidden');
+    }
+  };
+
+  // --- Members Panel ---
+  const renderMembers = () => {
+    const listEl = $('membersList');
+    const members = state.members.get(bufKey(state.activeNet, state.activeTarget)) || [];
+    const filter = ($('membersFilter').value || '').trim().toLowerCase();
+    const filtered = filter ? members.filter((m) => m.nick.toLowerCase().includes(filter)) : members;
+    $('membersCount').textContent = String(filtered.length);
+
+    const groups = [
+      { label: 'Operators', items: [] },
+      { label: 'Voiced', items: [] },
+      { label: 'Members', items: [] },
+    ];
+    for (const m of filtered) {
+      if (m.prefix && '~&@%'.includes(m.prefix)) groups[0].items.push(m);
+      else if (m.prefix === '+') groups[1].items.push(m);
+      else groups[2].items.push(m);
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const g of groups) {
+      if (!g.items.length) continue;
+      frag.appendChild(el('div', 'member-group-label', `${g.label} \u2014 ${g.items.length}`));
+      for (const m of g.items) {
+        const row = el('div', `member-row${m.away ? ' away' : ''}`);
+        row.appendChild(el('span', 'member-pfx', m.prefix || ''));
+        const nick = el('span', 'member-nick', m.nick);
+        nick.style.color = NICK_COLORS[m.color % NICK_COLORS.length];
+        row.appendChild(nick);
+        row.onclick = () => insertMention(m.nick);
+        row.ondblclick = () => post({ type: 'openQuery', net: state.activeNet, nick: m.nick });
+        row.oncontextmenu = (e) => {
+          e.preventDefault();
+          openContextMenu(e.clientX, e.clientY, [
+            { label: `Direct message ${m.nick}`, action: () => post({ type: 'openQuery', net: state.activeNet, nick: m.nick }) },
+            { label: `Whois ${m.nick}`, action: () => post({ type: 'send', net: state.activeNet, target: state.activeTarget, text: `/whois ${m.nick}` }) },
+            { label: `Mention ${m.nick}`, action: () => insertMention(m.nick) },
+            { sep: true },
+            { label: 'Give Op (+o)', action: () => post({ type: 'send', net: state.activeNet, target: state.activeTarget, text: `/op ${m.nick}` }) },
+            { label: 'Give Voice (+v)', action: () => post({ type: 'send', net: state.activeNet, target: state.activeTarget, text: `/voice ${m.nick}` }) },
+            { label: `Kick ${m.nick}`, danger: true, action: () => post({ type: 'send', net: state.activeNet, target: state.activeTarget, text: `/kick ${m.nick}` }) },
+            { label: `Ignore ${m.nick}`, danger: true, action: () => post({ type: 'send', net: state.activeNet, target: state.activeTarget, text: `/ignore ${m.nick}` }) },
+          ]);
+        };
+        frag.appendChild(row);
+      }
+    }
+    listEl.innerHTML = '';
+    listEl.appendChild(frag);
+  };
+
+  // --- Buffer Selection ---
+  const selectBuffer = (netId, target) => {
+    state.activeNet = netId;
+    state.activeTarget = target;
+    state.stickToBottom = true;
+    post({ type: 'selectBuffer', net: netId, target });
+    renderSidebar();
+    renderHeader();
+    renderFeed();
+    renderMembers();
+    $('composerInput').focus();
+  };
+
+  const insertMention = (nick) => {
+    const input = $('composerInput');
+    const val = input.value;
+    const suffix = val.trim().length === 0 ? `${nick}: ` : `${nick} `;
+    input.value = val + suffix;
+    input.focus();
+  };
+
+  const promptJoin = (netId) => {
+    selectBuffer(netId, '*status');
+    const input = $('composerInput');
+    input.value = '/join #';
+    input.focus();
+  };
+
+  // --- Tab Completion ---
+  const closeComplete = () => {
+    state.complete.open = false;
+    $('completePopup').classList.add('hidden');
+  };
+
+  const triggerTabComplete = () => {
+    const input = $('composerInput');
+    const val = input.value;
+    const caret = input.selectionStart;
+    const before = val.slice(0, caret);
+    const tokenStart = before.search(/[^\s]+$/);
+    if (tokenStart < 0) return false;
+    const token = before.slice(tokenStart);
+    const lower = token.toLowerCase();
+
+    let candidates = [];
+    if (tokenStart === 0 && token.startsWith('/')) {
+      candidates = SLASH_COMMANDS
+        .filter((c) => c.cmd.startsWith(lower))
+        .map((c) => ({ insert: c.cmd + ' ', label: c.cmd, hint: c.hint }));
+    } else if (token.startsWith('#')) {
+      const net = state.networks.get(state.activeNet);
+      const bufs = (net && net.buffers) || [];
+      candidates = bufs
+        .filter((b) => b.isChannel && b.name.toLowerCase().startsWith(lower))
+        .map((b) => ({ insert: b.name + ' ', label: b.name, hint: 'channel' }));
+    } else {
+      const members = state.members.get(bufKey(state.activeNet, state.activeTarget)) || [];
+      candidates = members
+        .filter((m) => m.nick.toLowerCase().startsWith(lower))
+        .map((m) => ({
+          insert: tokenStart === 0 ? `${m.nick}: ` : `${m.nick} `,
+          label: `${m.prefix || ''}${m.nick}`,
+          hint: m.away ? 'away' : 'member',
+        }));
+    }
+
+    if (!candidates.length) {
+      closeComplete();
+      return false;
+    }
+
+    if (candidates.length === 1) {
+      applyCompletion(candidates[0].insert, tokenStart, caret);
+      closeComplete();
+      return true;
+    }
+
+    state.complete = { open: true, items: candidates.slice(0, 12), idx: 0, start: tokenStart, end: caret };
+    renderCompletePopup();
+    return true;
+  };
+
+  const applyCompletion = (text, start, end) => {
+    const input = $('composerInput');
+    input.value = input.value.slice(0, start) + text + input.value.slice(end);
+    const pos = start + text.length;
+    input.setSelectionRange(pos, pos);
+  };
+
+  const renderCompletePopup = () => {
+    const pop = $('completePopup');
+    pop.innerHTML = '';
+    state.complete.items.forEach((item, i) => {
+      const row = el('div', `complete-item${i === state.complete.idx ? ' active' : ''}`);
+      row.appendChild(el('span', 'mono', item.label));
+      row.appendChild(el('span', 'muted small', item.hint));
+      row.onmousedown = (e) => {
+        e.preventDefault();
+        applyCompletion(item.insert, state.complete.start, state.complete.end);
+        closeComplete();
+      };
+      pop.appendChild(row);
+    });
+    pop.classList.remove('hidden');
+  };
+
+  // --- Composer Submission & History ---
+  const sendComposer = () => {
+    const input = $('composerInput');
+    const raw = input.value;
+    if (!raw.trim() || !state.activeNet) return;
+    closeComplete();
+
+    const key = bufKey(state.activeNet, state.activeTarget);
+    let h = state.history.get(key);
+    if (!h) {
+      h = { items: [], idx: 0 };
+      state.history.set(key, h);
+    }
+    if (!h.items.length || h.items[h.items.length - 1] !== raw) h.items.push(raw);
+    if (h.items.length > 100) h.items.shift();
+    h.idx = h.items.length;
+
+    post({ type: 'send', net: state.activeNet, target: state.activeTarget, text: raw });
+    input.value = '';
+    input.style.height = 'auto';
+  };
+
+  // --- Command Palette (Ctrl+K) ---
+  const openPalette = () => {
+    $('paletteBackdrop').classList.remove('hidden');
+    $('paletteInput').value = '';
+    renderPalette();
+    $('paletteInput').focus();
+  };
+
+  const closePalette = () => $('paletteBackdrop').classList.add('hidden');
+
+  const renderPalette = () => {
+    const q = ($('paletteInput').value || '').trim().toLowerCase();
+    const items = [];
+    for (const netId of state.networkOrder) {
+      const net = state.networks.get(netId);
+      if (!net) continue;
+      for (const b of net.buffers || []) {
+        const label = b.name === '*status' ? `${net.name} / status` : `${b.name} (${net.name})`;
+        if (!q || label.toLowerCase().includes(q)) {
+          items.push({ label, hint: b.unread ? `${b.unread} unread` : net.state, run: () => selectBuffer(netId, b.name) });
+        }
+      }
+    }
+    const actions = [
+      { label: 'Add IRC Network...', hint: 'Action', run: () => openNetworkModal(null) },
+      { label: 'Open Settings', hint: 'Ctrl+,', run: () => openSettingsModal('appearance') },
+      { label: 'Search Logs', hint: 'Ctrl+F', run: () => openSearchDrawer() },
+      { label: 'Check for Updates', hint: 'GitHub Releases', run: () => post({ type: 'checkUpdate' }) },
+    ];
+    for (const a of actions) {
+      if (!q || a.label.toLowerCase().includes(q)) items.push(a);
+    }
+
+    state.palette = { items: items.slice(0, 20), idx: 0 };
+    const list = $('paletteList');
+    list.innerHTML = '';
+    state.palette.items.forEach((it, i) => {
+      const row = el('div', `palette-item${i === 0 ? ' active' : ''}`);
+      row.appendChild(el('span', '', it.label));
+      row.appendChild(el('span', 'muted small mono', it.hint));
+      row.onclick = () => {
+        closePalette();
+        it.run();
+      };
+      list.appendChild(row);
+    });
+  };
+
+  // --- Search Drawer (Ctrl+F) ---
+  const openSearchDrawer = () => {
+    $('searchDrawer').classList.remove('hidden');
+    $('searchInput').focus();
+    $('searchInput').select();
+  };
+
+  const closeSearchDrawer = () => {
+    $('searchDrawer').classList.add('hidden');
+    $('composerInput').focus();
+  };
+
+  let searchTimer = null;
+  const runSearch = () => {
+    const q = $('searchInput').value.trim();
+    if (!q) {
+      $('searchResults').innerHTML = '';
+      return;
+    }
+    const scope = $('searchScope').value;
+    state.searchReqId += 1;
+    post({
+      type: 'searchLogs',
+      reqId: state.searchReqId,
+      query: q,
+      net: scope === 'all' ? '' : state.activeNet,
+      target: scope === 'buffer' ? state.activeTarget : '',
+    });
+  };
+
+  // --- Network Modal ---
+  const openNetworkModal = (netId) => {
+    const existing = netId ? (state.config.networks || []).find((n) => n.id === netId) : null;
+    $('netModalTitle').textContent = existing ? `Edit ${existing.name}` : 'Add IRC Network';
+    $('btnDeleteNet').classList.toggle('hidden', !existing);
+
+    const pRow = $('presetRow');
+    pRow.innerHTML = '';
+    if (!existing) {
+      for (const p of state.presets || []) {
+        const chip = el('button', 'preset-chip', p.name);
+        chip.type = 'button';
+        chip.onclick = () => {
+          $('netName').value = p.name;
+          $('netHost').value = p.host;
+          $('netPort').value = String(p.port);
+          $('netTls').checked = !!p.tls;
+        };
+        pRow.appendChild(chip);
+      }
+    }
+
+    $('netId').value = existing ? existing.id : '';
+    $('netName').value = existing ? existing.name : '';
+    $('netHost').value = existing ? existing.host : '';
+    $('netPort').value = String(existing ? existing.port : 6697);
+    $('netTls').checked = existing ? !!existing.tls : true;
+    $('netTlsVerify').checked = existing ? existing.tlsVerify !== false : true;
+    $('netTlsPin').value = existing ? existing.tlsPinSha256 || '' : '';
+    $('netNick').value = existing ? existing.nick : 'nullex_user';
+    $('netAltNick').value = existing ? existing.altNick || '' : 'nullex_user_';
+    $('netUser').value = existing ? existing.username || 'nullex' : 'nullex';
+    $('netReal').value = existing ? existing.realname || 'Nullex IRC' : 'Nullex IRC';
+    $('netSasl').value = existing ? existing.sasl || 'none' : 'none';
+    $('netSaslUser').value = existing ? existing.saslUsername || '' : '';
+    $('netSaslPass').value = '';
+    $('netSaslPass').placeholder =
+      existing && state.hasSecrets[`${existing.id}:sasl`] ? 'Stored in DPAPI (leave blank to keep)' : 'Encrypted via Windows DPAPI';
+    $('netCertThumb').value = existing ? existing.clientCertThumbprint || '' : '';
+    $('netAutoJoin').value = existing ? (existing.autoJoin || []).join(', ') : '';
+    $('netServerPass').value = '';
+    $('netServerPass').placeholder =
+      existing && state.hasSecrets[`${existing.id}:server`] ? 'Stored in DPAPI (leave blank to keep)' : 'Optional PASS';
+    $('netAutoConnect').checked = existing ? !!existing.autoConnect : false;
+    $('netAutoReconnect').checked = existing ? existing.autoReconnect !== false : true;
+
+    $('networkModal').classList.remove('hidden');
+    $('netName').focus();
+  };
+
+  const saveNetworkModal = (connectNow) => {
+    const host = $('netHost').value.trim();
+    if (!host) {
+      showToast('Server host is required', 'error');
+      return;
+    }
+    const autoJoin = $('netAutoJoin').value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const payload = {
+      type: 'saveNetwork',
+      connectNow,
+      network: {
+        id: $('netId').value.trim(),
+        name: $('netName').value.trim() || host,
+        host,
+        port: Number($('netPort').value) || 6697,
+        tls: $('netTls').checked,
+        tlsVerify: $('netTlsVerify').checked,
+        tlsPinSha256: $('netTlsPin').value.trim(),
+        clientCertThumbprint: $('netCertThumb').value.trim(),
+        nick: $('netNick').value.trim() || 'nullex_user',
+        altNick: $('netAltNick').value.trim(),
+        username: $('netUser').value.trim() || 'nullex',
+        realname: $('netReal').value.trim() || 'Nullex IRC',
+        sasl: $('netSasl').value,
+        saslUsername: $('netSaslUser').value.trim(),
+        autoJoin,
+        autoConnect: $('netAutoConnect').checked,
+        autoReconnect: $('netAutoReconnect').checked,
+      },
+    };
+    const saslPass = $('netSaslPass').value;
+    if (saslPass) payload.saslPassword = saslPass;
+    const srvPass = $('netServerPass').value;
+    if (srvPass) payload.serverPassword = srvPass;
+
+    post(payload);
+    $('networkModal').classList.add('hidden');
+  };
+
+  // --- Settings & Updates Modal ---
+  const openSettingsModal = (tab = 'appearance') => {
+    const ui = state.config.ui || {};
+    $('setCompact').checked = !!ui.compactMode;
+    $('setTimestamps').checked = ui.showTimestamps !== false;
+    $('setSeconds').checked = !!ui.timestampSeconds;
+    $('setJoinPart').checked = ui.showJoinPart !== false;
+    $('setFontSize').value = String(ui.fontSize || 13);
+    $('setNotifyMentions').checked = ui.notifyMentions !== false;
+    $('setNotifyDm').checked = ui.notifyDm !== false;
+    $('setTray').checked = ui.minimizeToTray !== false;
+    $('setHighlights').value = (ui.highlightWords || []).join(', ');
+    $('setLogging').checked = ui.loggingEnabled !== false;
+    $('setIgnores').value = (ui.ignoredNicks || []).join(', ');
+    $('setAutoUpdate').checked = ui.autoCheckUpdates !== false;
+    $('aboutInstallMode').textContent = `Install mode: ${state.installMode} \u00b7 SHA-256 verified updates`;
+    $('aboutMeta').textContent = `Nullex v${state.version}\nEngine: Modern C++23 \u00b7 IOCP + Schannel TLS 1.3\nWebView2 Runtime: ${state.webviewVersion || 'system'}\nPlatform: Windows 11 x64`;
+    $('licenseText').textContent = state.license || 'MIT License';
+
+    switchSettingsTab(tab);
+    $('settingsModal').classList.remove('hidden');
+  };
+
+  const switchSettingsTab = (name) => {
+    document.querySelectorAll('.settings-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+    document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== name));
+  };
+
+  const saveSettings = () => {
+    const ui = Object.assign({}, state.config.ui || {}, {
+      compactMode: $('setCompact').checked,
+      showTimestamps: $('setTimestamps').checked,
+      timestampSeconds: $('setSeconds').checked,
+      showJoinPart: $('setJoinPart').checked,
+      fontSize: Number($('setFontSize').value) || 13,
+      notifyMentions: $('setNotifyMentions').checked,
+      notifyDm: $('setNotifyDm').checked,
+      minimizeToTray: $('setTray').checked,
+      highlightWords: $('setHighlights').value.split(',').map((s) => s.trim()).filter(Boolean),
+      loggingEnabled: $('setLogging').checked,
+      ignoredNicks: $('setIgnores').value.split(',').map((s) => s.trim()).filter(Boolean),
+      autoCheckUpdates: $('setAutoUpdate').checked,
+    });
+    post({ type: 'saveUiConfig', ui });
+    $('settingsModal').classList.add('hidden');
+    showToast('Settings saved');
+  };
+
+  const renderUpdateState = (u) => {
+    state.update = u;
+    if (u.state === 'checking') {
+      $('aboutUpdateState').textContent = 'Checking GitHub Releases...';
+      return;
+    }
+    if (u.state === 'error') {
+      $('aboutUpdateState').textContent = `Update check failed: ${u.error || 'network error'}`;
+      showToast(u.error || 'Update failed', 'error');
+      return;
+    }
+    if (u.state === 'upToDate') {
+      $('aboutUpdateState').textContent = `Up to date (v${u.current})`;
+      $('btnSettingsInstallUpdate').classList.add('hidden');
+      $('updateBanner').classList.add('hidden');
+      $('btnUpdatePill').classList.add('hidden');
+      return;
+    }
+    if (u.state === 'available') {
+      $('aboutUpdateState').textContent = `Update available: v${u.latest} (current v${u.current})`;
+      $('btnSettingsInstallUpdate').classList.remove('hidden');
+      if (u.notes) {
+        $('updateNotesBox').textContent = u.notes;
+        $('updateNotesBox').classList.remove('hidden');
+      }
+      $('updatePillText').textContent = `v${u.latest} available`;
+      $('btnUpdatePill').classList.remove('hidden');
+      $('updateBannerText').textContent = `Nullex v${u.latest} is available`;
+      $('updateNotesLink').onclick = (e) => {
+        e.preventDefault();
+        post({ type: 'openExternal', url: u.page });
+      };
+      if (!state.updateDismissed) $('updateBanner').classList.remove('hidden');
+    }
+  };
+
+  // --- Context Menu ---
+  const closeContextMenu = () => $('contextMenu').classList.add('hidden');
+  const openContextMenu = (x, y, items) => {
+    const menu = $('contextMenu');
+    menu.innerHTML = '';
+    for (const it of items) {
+      if (it.sep) {
+        menu.appendChild(el('div', 'ctx-sep'));
+        continue;
+      }
+      const btn = el('button', `ctx-item${it.danger ? ' danger' : ''}`, it.label);
+      btn.onclick = () => {
+        closeContextMenu();
+        it.action();
+      };
+      menu.appendChild(btn);
+    }
+    menu.classList.remove('hidden');
+    const r = menu.getBoundingClientRect();
+    menu.style.left = `${Math.min(x, window.innerWidth - r.width - 8)}px`;
+    menu.style.top = `${Math.min(y, window.innerHeight - r.height - 8)}px`;
+  };
+
+  // --- Host Event Dispatcher ---
+  const handleHostEvent = (ev) => {
+    switch (ev.type) {
+      case 'batch':
+        for (const sub of ev.events || []) handleHostEvent(sub);
+        break;
+      case 'state':
+        state.version = ev.version || state.version;
+        state.webviewVersion = ev.webviewVersion || state.webviewVersion;
+        state.installMode = ev.installMode || state.installMode;
+        state.license = ev.license || state.license;
+        state.config = ev.config || state.config;
+        state.presets = ev.presets || state.presets;
+        state.hasSecrets = ev.hasSecrets || {};
+        $('footerVersion').textContent = `v${state.version}`;
+        state.networks.clear();
+        state.networkOrder = [];
+        for (const n of ev.networks || []) {
+          state.networks.set(n.net, n);
+          state.networkOrder.push(n.net);
+        }
+        applyUiConfig();
+        if (!state.networks.has(state.activeNet)) {
+          state.activeNet = state.networkOrder[0] || '';
+          state.activeTarget = '*status';
+        }
+        renderSidebar();
+        renderHeader();
+        if (state.activeNet) selectBuffer(state.activeNet, state.activeTarget);
+        break;
+      case 'configUpdated':
+        state.config = ev.config || state.config;
+        applyUiConfig();
+        renderFeed();
+        break;
+      case 'networkStatus': {
+        const prev = state.networks.get(ev.net);
+        const merged = Object.assign({}, prev || {}, ev);
+        if (prev && prev.buffers && !ev.buffers) merged.buffers = prev.buffers;
+        state.networks.set(ev.net, merged);
+        if (!state.networkOrder.includes(ev.net)) state.networkOrder.push(ev.net);
+        renderSidebar();
+        if (ev.net === state.activeNet) renderHeader();
+        break;
+      }
+      case 'buffers': {
+        const net = state.networks.get(ev.net);
+        if (net) {
+          net.buffers = ev.buffers || [];
+          const stillExists = net.buffers.some((b) => b.name.toLowerCase() === state.activeTarget.toLowerCase());
+          if (ev.net === state.activeNet && !stillExists) {
+            state.activeTarget = '*status';
+            renderFeed();
+          }
+          renderSidebar();
+          if (ev.net === state.activeNet) renderHeader();
+        }
+        break;
+      }
+      case 'entry':
+        if (ev.entry) {
+          appendEntryToFeed(ev.entry);
+          const net = state.networks.get(ev.entry.net);
+          if (net && net.buffers) {
+            const b = net.buffers.find((x) => x.name.toLowerCase() === ev.entry.target.toLowerCase());
+            if (b) {
+              if (ev.entry.net === state.activeNet && ev.entry.target.toLowerCase() === state.activeTarget.toLowerCase()) {
+                b.unread = 0;
+                b.mentions = 0;
+                post({ type: 'markRead', net: ev.entry.net, target: ev.entry.target });
+              } else {
+                b.unread = ev.unread || 0;
+                b.mentions = ev.mentions || 0;
+              }
+              renderSidebar();
+            }
+          }
+        }
+        break;
+      case 'messages':
+        state.messages.set(bufKey(ev.net, ev.target), ev.entries || []);
+        if (ev.net === state.activeNet && ev.target.toLowerCase() === state.activeTarget.toLowerCase()) {
+          renderFeed();
+          renderHeader();
+        }
+        break;
+      case 'historyLoaded': {
+        const key = bufKey(ev.net, ev.target);
+        const cur = state.messages.get(key) || [];
+        const loaded = ev.entries || [];
+        if (!loaded.length) {
+          showToast('No archived logs found for this buffer');
+          break;
+        }
+        const seen = new Set(cur.map((e) => `${e.ts}:${e.sender}:${e.text}`));
+        const prefix = loaded.filter((e) => !seen.has(`${e.ts}:${e.sender}:${e.text}`));
+        state.messages.set(key, prefix.concat(cur));
+        if (ev.net === state.activeNet && ev.target.toLowerCase() === state.activeTarget.toLowerCase()) {
+          renderFeed();
+        }
+        showToast(`Loaded ${prefix.length} archived messages`);
+        break;
+      }
+      case 'bufferCleared':
+        state.messages.set(bufKey(ev.net, ev.target), []);
+        if (ev.net === state.activeNet && ev.target.toLowerCase() === state.activeTarget.toLowerCase()) {
+          renderFeed();
+        }
+        break;
+      case 'members':
+        state.members.set(bufKey(ev.net, ev.target), ev.members || []);
+        if (ev.net === state.activeNet && ev.target.toLowerCase() === state.activeTarget.toLowerCase()) {
+          renderMembers();
+        }
+        break;
+      case 'selectBuffer':
+        selectBuffer(ev.net, ev.target);
+        break;
+      case 'searchResults':
+        if (ev.reqId !== state.searchReqId) break;
+        renderSearchResults(ev.entries || []);
+        break;
+      case 'updateStatus':
+        renderUpdateState(ev);
+        break;
+      case 'updateProgress': {
+        $('updateProgressWrap').classList.remove('hidden');
+        $('updateProgressLabel').classList.remove('hidden');
+        $('btnInstallUpdate').disabled = true;
+        const pct = ev.total > 0 ? Math.min(100, Math.round((ev.received * 100) / ev.total)) : 0;
+        $('updateProgressBar').style.width = `${ev.phase === 'verifying' ? 100 : pct}%`;
+        $('updateProgressLabel').textContent =
+          ev.phase === 'verifying' ? 'Verifying SHA-256...' : `${fmtBytes(ev.received)} / ${fmtBytes(ev.total)}`;
+        break;
+      }
+      case 'toast':
+        showToast(ev.text || '', ev.level || 'info');
+        break;
+    }
+  };
+
+  const renderSearchResults = (entries) => {
+    const box = $('searchResults');
+    box.innerHTML = '';
+    if (!entries.length) {
+      box.appendChild(el('div', 'muted small', 'No matching messages found.'));
+      return;
+    }
+    for (const e of entries) {
+      const row = el('div', 'search-hit');
+      row.appendChild(el('span', 'mono muted', `${e.target}`));
+      const nick = el('span', 'mono', e.sender || 'system');
+      nick.style.color = NICK_COLORS[e.color % NICK_COLORS.length];
+      row.appendChild(nick);
+      row.appendChild(el('span', '', e.text || ''));
+      row.onclick = () => selectBuffer(e.net, e.target);
+      box.appendChild(row);
+    }
+  };
+
+  // --- Resizable Panes ---
+  const wireResizer = (resizerId, cssVar, minW, maxW, fromRight) => {
+    const r = $(resizerId);
+    r.onpointerdown = (e) => {
+      e.preventDefault();
+      r.classList.add('dragging');
+      r.setPointerCapture(e.pointerId);
+      const onMove = (me) => {
+        const w = fromRight ? window.innerWidth - me.clientX : me.clientX;
+        const clamped = Math.max(minW, Math.min(maxW, Math.round(w)));
+        document.documentElement.style.setProperty(cssVar, `${clamped}px`);
+      };
+      const onUp = () => {
+        r.classList.remove('dragging');
+        r.onpointermove = null;
+        r.onpointerup = null;
+      };
+      r.onpointermove = onMove;
+      r.onpointerup = onUp;
+    };
+  };
+
+  // --- Wire Event Listeners ---
+  const wireEvents = () => {
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.addEventListener('message', (e) => handleHostEvent(e.data));
+    }
+
+    $('btnAddNet').onclick = () => openNetworkModal(null);
+    $('btnHeroAdd').onclick = () => openNetworkModal(null);
+    $('btnHeroConnect').onclick = () => state.activeNet && post({ type: 'connect', net: state.activeNet });
+    $('btnSettings').onclick = () => openSettingsModal('appearance');
+    $('btnPalette').onclick = openPalette;
+    $('btnToggleSidebar').onclick = () => {
+      state.sidebarVisible = !state.sidebarVisible;
+      updateShellGrid();
+    };
+    $('btnToggleMembers').onclick = () => {
+      state.membersVisible = !state.membersVisible;
+      updateShellGrid();
+    };
+    $('btnConnBadge').onclick = () => {
+      const net = state.networks.get(state.activeNet);
+      if (!net) return;
+      if (net.state === 'connected' || net.state === 'connecting' || net.state === 'registering') {
+        post({ type: 'disconnect', net: state.activeNet });
+      } else {
+        post({ type: 'connect', net: state.activeNet });
+      }
+    };
+    $('btnLoadHistory').onclick = () => {
+      if (state.activeNet) post({ type: 'loadHistory', net: state.activeNet, target: state.activeTarget });
+    };
+    $('btnSearch').onclick = () =>
+      $('searchDrawer').classList.contains('hidden') ? openSearchDrawer() : closeSearchDrawer();
+    $('btnCloseSearch').onclick = closeSearchDrawer;
+    $('searchInput').oninput = () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(runSearch, 140);
+    };
+    $('searchScope').onchange = runSearch;
+    $('membersFilter').oninput = renderMembers;
+
+    $('btnSend').onclick = sendComposer;
+    $('btnJumpLatest').onclick = () => {
+      const feed = $('messageFeed');
+      feed.scrollTop = feed.scrollHeight;
+      state.stickToBottom = true;
+      $('btnJumpLatest').classList.add('hidden');
+    };
+    $('messageFeed').onscroll = () => {
+      const f = $('messageFeed');
+      state.stickToBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 32;
+      if (state.stickToBottom) $('btnJumpLatest').classList.add('hidden');
+    };
+
+    const input = $('composerInput');
+    input.oninput = () => {
+      input.style.height = 'auto';
+      input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+      if (state.complete.open) closeComplete();
+    };
+    input.onkeydown = (e) => {
+      if (state.complete.open) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          state.complete.idx = (state.complete.idx + 1) % state.complete.items.length;
+          renderCompletePopup();
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          state.complete.idx = (state.complete.idx - 1 + state.complete.items.length) % state.complete.items.length;
+          renderCompletePopup();
+          return;
+        }
+        if (e.key === 'Tab' || e.key === 'Enter') {
+          e.preventDefault();
+          const chosen = state.complete.items[state.complete.idx];
+          applyCompletion(chosen.insert, state.complete.start, state.complete.end);
+          closeComplete();
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeComplete();
+          return;
+        }
+      }
+
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        triggerTabComplete();
+      } else if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendComposer();
+      } else if (e.key === 'ArrowUp' && input.selectionStart === 0) {
+        const h = state.history.get(bufKey(state.activeNet, state.activeTarget));
+        if (h && h.idx > 0) {
+          e.preventDefault();
+          h.idx -= 1;
+          input.value = h.items[h.idx];
+        }
+      } else if (e.key === 'ArrowDown' && input.selectionStart === input.value.length) {
+        const h = state.history.get(bufKey(state.activeNet, state.activeTarget));
+        if (h && h.idx < h.items.length) {
+          e.preventDefault();
+          h.idx += 1;
+          input.value = h.idx < h.items.length ? h.items[h.idx] : '';
+        }
+      }
+    };
+
+    // Modals, palette, updates
+    document.querySelectorAll('.modal-close').forEach((b) => {
+      b.onclick = () => $(b.dataset.close).classList.add('hidden');
+    });
+    document.querySelectorAll('.settings-tab').forEach((b) => {
+      b.onclick = () => switchSettingsTab(b.dataset.tab);
+    });
+    document.querySelectorAll('.ext-link').forEach((a) => {
+      a.onclick = (e) => {
+        e.preventDefault();
+        post({ type: 'openExternal', url: a.getAttribute('href') });
+      };
+    });
+    $('btnSaveNet').onclick = () => saveNetworkModal(false);
+    $('btnSaveConnectNet').onclick = () => saveNetworkModal(true);
+    $('btnDeleteNet').onclick = () => {
+      const id = $('netId').value;
+      if (id) post({ type: 'removeNetwork', net: id });
+      $('networkModal').classList.add('hidden');
+    };
+    $('btnSaveSettings').onclick = saveSettings;
+    $('btnCheckUpdateNow').onclick = () => post({ type: 'checkUpdate' });
+    $('btnInstallUpdate').onclick = () => post({ type: 'installUpdate' });
+    $('btnSettingsInstallUpdate').onclick = () => {
+      $('settingsModal').classList.add('hidden');
+      $('updateBanner').classList.remove('hidden');
+      post({ type: 'installUpdate' });
+    };
+    $('btnUpdatePill').onclick = () => {
+      state.updateDismissed = false;
+      $('updateBanner').classList.remove('hidden');
+    };
+    $('btnDismissUpdate').onclick = () => {
+      state.updateDismissed = true;
+      $('updateBanner').classList.add('hidden');
+    };
+
+    $('paletteBackdrop').onclick = (e) => {
+      if (e.target === $('paletteBackdrop')) closePalette();
+    };
+    $('paletteInput').oninput = renderPalette;
+    $('paletteInput').onkeydown = (e) => {
+      const list = state.palette.items;
+      if (e.key === 'Escape') { closePalette(); return; }
+      if (!list.length) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        state.palette.idx = (state.palette.idx + 1) % list.length;
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        state.palette.idx = (state.palette.idx - 1 + list.length) % list.length;
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const chosen = list[state.palette.idx];
+        closePalette();
+        chosen.run();
+        return;
+      }
+      document.querySelectorAll('.palette-item').forEach((n, i) => n.classList.toggle('active', i === state.palette.idx));
+    };
+
+    // Global keyboard shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+      else if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); openSearchDrawer(); }
+      else if (e.ctrlKey && e.key.toLowerCase() === 'b') { e.preventDefault(); $('btnToggleSidebar').click(); }
+      else if (e.ctrlKey && e.key.toLowerCase() === 'm') { e.preventDefault(); $('btnToggleMembers').click(); }
+      else if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettingsModal('appearance'); }
+      else if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); openNetworkModal(null); }
+      else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        const flat = [];
+        for (const id of state.networkOrder) {
+          const n = state.networks.get(id);
+          for (const b of (n && n.buffers) || []) flat.push({ id, name: b.name });
+        }
+        const cur = flat.findIndex((x) => x.id === state.activeNet && x.name.toLowerCase() === state.activeTarget.toLowerCase());
+        if (flat.length && cur >= 0) {
+          const next = (cur + (e.key === 'ArrowDown' ? 1 : -1) + flat.length) % flat.length;
+          selectBuffer(flat[next].id, flat[next].name);
+        }
+      } else if (e.key === 'Escape') {
+        closeContextMenu();
+        closeComplete();
+        closePalette();
+        $('networkModal').classList.add('hidden');
+        $('settingsModal').classList.add('hidden');
+        if (!$('searchDrawer').classList.contains('hidden')) closeSearchDrawer();
+      }
+    });
+
+    window.addEventListener('click', closeContextMenu);
+    wireResizer('resizerLeft', '--sidebar-w', 180, 420, false);
+    wireResizer('resizerRight', '--members-w', 160, 360, true);
+  };
+
+  wireEvents();
+  post({ type: 'init' });
+})();
