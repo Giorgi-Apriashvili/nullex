@@ -31,15 +31,17 @@ add_library(nullex_core STATIC
     src/core/json.cpp
     src/core/crypto.cpp
     src/core/secrets.cpp
-    src/core/config.cpp)
+    src/core/config.cpp
+    src/net/tls_session.cpp)
 target_include_directories(nullex_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(nullex_core PUBLIC cxx_std_23)
 target_compile_definitions(nullex_core PUBLIC
     NULLEX_VERSION="${PROJECT_VERSION}"
-    $<$<PLATFORM_ID:Windows>:UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN>)
+    $<$<PLATFORM_ID:Windows>:UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00>)
 target_link_libraries(nullex_core PUBLIC
     $<$<PLATFORM_ID:Windows>:bcrypt>
     $<$<PLATFORM_ID:Windows>:crypt32>
+    $<$<PLATFORM_ID:Windows>:secur32>
     $<$<PLATFORM_ID:Windows>:shell32>
     $<$<PLATFORM_ID:Windows>:ole32>)
 
