@@ -38,7 +38,8 @@ add_library(nullex_core STATIC
     src/irc/format.cpp
     src/irc/isupport.cpp
     src/irc/commands.cpp
-    src/irc/log_store.cpp)
+    src/irc/log_store.cpp
+    src/irc/session.cpp)
 target_include_directories(nullex_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(nullex_core PUBLIC cxx_std_23)
 target_compile_definitions(nullex_core PUBLIC
