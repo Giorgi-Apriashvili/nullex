@@ -13,6 +13,11 @@ namespace nullex::core {
 
 inline constexpr std::size_t cache_line_bytes = 64;
 
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324) // intentional cache-line padding to prevent false sharing
+#endif
+
 // Lock-free, bounded, wait-free single-producer single-consumer ring buffer.
 // Capacity is rounded up to a power of two for bitmask indexing.
 template <typename T>
@@ -59,6 +64,10 @@ private:
     alignas(cache_line_bytes) std::atomic<std::size_t> head_{0};
     alignas(cache_line_bytes) std::atomic<std::size_t> tail_{0};
 };
+
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 // High-throughput multi-producer single-consumer batched queue for streaming
 // events from parallel I/O and worker threads to a single consumer (e.g. UI or log writer).

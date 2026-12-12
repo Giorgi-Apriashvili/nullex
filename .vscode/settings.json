@@ -1,6 +1,7 @@
 {
   "cmake.useCMakePresets": "always",
   "cmake.configureOnOpen": true,
+  "cmake.buildBeforeRun": true,
   "cmake.options.statusBarVisibility": "visible",
   "cmake.defaultVariants": {},
   "cmake.statusbar.advanced": {

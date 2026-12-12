@@ -1,0 +1,91 @@
+; Inno Setup installer template for Nullex.
+; Configured by CMake into <build>/installer/nullex.iss — edit installer/nullex.iss.in only.
+; Per-user Windows 11 installer (no admin privileges required): installs to
+; %USERPROFILE%\programs\nullex, preserves %APPDATA%\Nullex (config, DPAPI vault, logs) on uninstall,
+; and supports silent in-place upgrades launched by Nullex's built-in auto-updater.
+
+[Setup]
+AppId={{9F4A7D2E-8C11-4E5B-B620-3D1E8A4F5C91}
+AppName=Nullex
+AppVersion=@PROJECT_VERSION@
+AppVerName=Nullex @PROJECT_VERSION@
+AppPublisher=Giorgi Apriashvili
+AppPublisherURL=https://github.com/Giorgi-Apriashvili/nullex
+AppSupportURL=https://github.com/Giorgi-Apriashvili/nullex/issues
+AppUpdatesURL=https://github.com/Giorgi-Apriashvili/nullex/releases
+DefaultDirName={%USERPROFILE}\programs\nullex
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+LicenseFile=@NULLEX_STAGE_DIR_NATIVE@\LICENSE
+OutputDir=@NULLEX_DIST_DIR_NATIVE@
+OutputBaseFilename=nullex-@PROJECT_VERSION@-windows-x64-setup
+UninstallDisplayName=Nullex
+UninstallDisplayIcon={app}\bin\nullex.exe
+SetupIconFile=@NULLEX_ICON_NATIVE@
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=force
+RestartApplications=yes
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+Name: "protocol"; Description: "Register &irc:// and ircs:// links"; GroupDescription: "Integration:"
+Name: "autostart"; Description: "Start Nullex when &Windows starts"; GroupDescription: "Integration:"; Flags: unchecked
+
+[Files]
+Source: "@NULLEX_STAGE_DIR_NATIVE@\nullex.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "@NULLEX_STAGE_DIR_NATIVE@\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "@NULLEX_STAGE_DIR_NATIVE@\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{userprograms}\Nullex"; Filename: "{app}\bin\nullex.exe"; WorkingDir: "{app}"; Comment: "Nullex — Zero noise. Pure relay."
+Name: "{userdesktop}\Nullex"; Filename: "{app}\bin\nullex.exe"; WorkingDir: "{app}"; Comment: "Nullex — Zero noise. Pure relay."; Tasks: desktopicon
+
+[Registry]
+; Per-user irc:// and ircs:// protocol handlers (no elevation required).
+Root: HKCU; Subkey: "Software\Classes\irc"; ValueType: string; ValueData: "URL:IRC Protocol"; Flags: uninsdeletekey; Tasks: protocol
+Root: HKCU; Subkey: "Software\Classes\irc"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Tasks: protocol
+Root: HKCU; Subkey: "Software\Classes\irc\DefaultIcon"; ValueType: string; ValueData: """{app}\bin\nullex.exe"",0"; Tasks: protocol
+Root: HKCU; Subkey: "Software\Classes\irc\shell\open\command"; ValueType: string; ValueData: """{app}\bin\nullex.exe"" ""%1"""; Tasks: protocol
+
+Root: HKCU; Subkey: "Software\Classes\ircs"; ValueType: string; ValueData: "URL:IRC over TLS Protocol"; Flags: uninsdeletekey; Tasks: protocol
+Root: HKCU; Subkey: "Software\Classes\ircs"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Tasks: protocol
+Root: HKCU; Subkey: "Software\Classes\ircs\DefaultIcon"; ValueType: string; ValueData: """{app}\bin\nullex.exe"",0"; Tasks: protocol
+Root: HKCU; Subkey: "Software\Classes\ircs\shell\open\command"; ValueType: string; ValueData: """{app}\bin\nullex.exe"" ""%1"""; Tasks: protocol
+
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Nullex"; ValueData: """{app}\bin\nullex.exe"""; Flags: uninsdeletevalue; Tasks: autostart
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{localappdata}\Nullex\webview2"
+Type: filesandordirs; Name: "{localappdata}\Nullex\updates"
+Type: dirifempty; Name: "{localappdata}\Nullex"
+Type: dirifempty; Name: "{app}\bin"
+
+[Run]
+Filename: "{app}\bin\nullex.exe"; Description: "Launch Nullex"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function WebView2Installed(): Boolean;
+var
+  Version: string;
+  Key: string;
+begin
+  Key := 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  Result := False;
+  if RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) or
+     RegQueryStringValue(HKLM64, Key, 'pv', Version) or
+     RegQueryStringValue(HKCU, Key, 'pv', Version) then
+    Result := (Version <> '') and (Version <> '0.0.0.0');
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and not WebView2Installed() then
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+      'Nullex requires the Microsoft Edge WebView2 Runtime, which is not detected on this PC. ' +
+      'Install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703 before launching Nullex.';
+end;

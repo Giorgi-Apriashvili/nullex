@@ -1,0 +1,121 @@
+name: build
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+
+jobs:
+  build:
+    name: ${{ matrix.preset }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [msvc-release, clang-cl-release]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify git tag matches project(VERSION)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $match = Select-String -Path CMakeLists.txt -Pattern 'VERSION\s+(\d+\.\d+\.\d+)' | Select-Object -First 1
+          $version = $match.Matches[0].Groups[1].Value
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "tag ${{ github.ref_name }} does not match project version v$version in CMakeLists.txt"
+          }
+          Write-Output "tag matches project version v$version"
+
+      - name: MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Ensure STL-compatible clang-cl on PATH
+        if: matrix.preset == 'clang-cl-release'
+        timeout-minutes: 15
+        shell: pwsh
+        env:
+          LLVM_FALLBACK: 22.1.8
+        run: |
+          $need = 0
+          $yvals = Join-Path $env:VCToolsInstallDir 'include\yvals_core.h'
+          if ((Test-Path $yvals) -and ((Get-Content -Raw $yvals) -match 'expected Clang (\d+)')) {
+            $need = [int]$Matches[1]
+          }
+          function Get-ClangVersion([string]$dir) {
+            $exe = Join-Path $dir 'clang-cl.exe'
+            if (-not (Test-Path $exe)) { return $null }
+            foreach ($tool in 'lld-link.exe', 'llvm-rc.exe') {
+              if (-not (Test-Path (Join-Path $dir $tool))) { return $null }
+            }
+            if ((& $exe --version | Select-Object -First 1) -match 'version (\d+\.\d+\.\d+)') {
+              return [version]$Matches[1]
+            }
+            return $null
+          }
+          $found = @(Join-Path $env:VCINSTALLDIR 'Tools\Llvm\x64\bin'; 'C:\Program Files\LLVM\bin') |
+            ForEach-Object { [pscustomobject]@{ Dir = $_; Version = (Get-ClangVersion $_) } } |
+            Where-Object { $_.Version }
+          $best = $found | Where-Object { $_.Version.Major -ge $need } | Sort-Object Version -Descending | Select-Object -First 1
+          if (-not $best) {
+            Write-Output "Installing LLVM $env:LLVM_FALLBACK to satisfy MSVC STL Clang $need requirement"
+            $setup = Join-Path $env:RUNNER_TEMP "LLVM-$env:LLVM_FALLBACK-win64.exe"
+            Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_FALLBACK/LLVM-$env:LLVM_FALLBACK-win64.exe" -OutFile $setup
+            Start-Process -Wait -FilePath $setup -ArgumentList '/S', '/D=C:\llvm-ci'
+            $best = [pscustomobject]@{ Dir = 'C:\llvm-ci\bin'; Version = (Get-ClangVersion 'C:\llvm-ci\bin') }
+          }
+          Write-Output "Using clang-cl $($best.Version) from $($best.Dir)"
+          Add-Content -Path $env:GITHUB_PATH -Value $best.Dir
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure
+
+      - name: Package (portable zip + Inno Setup installer)
+        if: matrix.preset == 'msvc-release'
+        run: cmake --build --preset msvc-release --target dist
+
+      - name: Generate SHA256SUMS.txt
+        if: matrix.preset == 'msvc-release'
+        shell: pwsh
+        working-directory: build/msvc-release/dist
+        run: |
+          Get-ChildItem -File | Where-Object { $_.Extension -in '.zip', '.exe' } | Sort-Object Name |
+            ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
+            Set-Content -Encoding ascii SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+
+      - name: Upload release artifacts
+        if: matrix.preset == 'msvc-release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nullex-windows-x64
+          path: |
+            build/msvc-release/dist/*.zip
+            build/msvc-release/dist/*.exe
+            build/msvc-release/dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nullex-windows-x64
+          path: dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

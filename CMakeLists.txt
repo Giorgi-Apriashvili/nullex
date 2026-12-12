@@ -100,7 +100,60 @@ if(WIN32)
     target_link_options(nullex PRIVATE /MANIFEST:NO)
 
     install(TARGETS nullex RUNTIME DESTINATION bin)
-    install(FILES LICENSE DESTINATION .)
+    install(FILES LICENSE README.md DESTINATION .)
+
+    set(NULLEX_STAGE_DIR "${CMAKE_BINARY_DIR}/stage")
+    set(NULLEX_DIST_DIR "${CMAKE_BINARY_DIR}/dist")
+    set(NULLEX_ZIP "${NULLEX_DIST_DIR}/nullex-${PROJECT_VERSION}-windows-x64.zip")
+
+    file(TO_NATIVE_PATH "${NULLEX_DIST_DIR}" NULLEX_DIST_DIR_NATIVE)
+    file(TO_NATIVE_PATH "${NULLEX_STAGE_DIR}" NULLEX_STAGE_DIR_NATIVE)
+    file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/nullex.ico" NULLEX_ICON_NATIVE)
+    configure_file(installer/nullex.iss.in "${CMAKE_BINARY_DIR}/installer/nullex.iss" @ONLY)
+
+    find_program(NULLEX_ISCC NAMES iscc ISCC
+        PATHS "C:/Program Files (x86)/Inno Setup 6"
+              "$ENV{ProgramFiles}/Inno Setup 6"
+              "$ENV{LOCALAPPDATA}/Programs/Inno Setup 6"
+        DOC "Inno Setup compiler (ISCC.exe)")
+
+    set(NULLEX_STAGED
+        "${NULLEX_STAGE_DIR}/nullex.exe"
+        "${NULLEX_STAGE_DIR}/README.md"
+        "${NULLEX_STAGE_DIR}/LICENSE")
+
+    add_custom_command(OUTPUT ${NULLEX_STAGED}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${NULLEX_STAGE_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${NULLEX_DIST_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy
+            "$<TARGET_FILE:nullex>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+            "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+            "${NULLEX_STAGE_DIR}"
+        DEPENDS nullex "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+        COMMENT "Staging Nullex release files"
+        VERBATIM)
+
+    add_custom_command(OUTPUT "${NULLEX_ZIP}"
+        COMMAND ${CMAKE_COMMAND} -E tar cf "${NULLEX_ZIP}" --format=zip -- nullex.exe README.md LICENSE
+        WORKING_DIRECTORY "${NULLEX_STAGE_DIR}"
+        DEPENDS ${NULLEX_STAGED}
+        COMMENT "Packing ${NULLEX_ZIP}"
+        VERBATIM)
+
+    add_custom_target(dist DEPENDS "${NULLEX_ZIP}")
+
+    if(NULLEX_ISCC)
+        add_custom_command(TARGET dist POST_BUILD
+            COMMAND "${NULLEX_ISCC}" /Q "${CMAKE_BINARY_DIR}/installer/nullex.iss"
+            COMMENT "Building Inno Setup installer into ${NULLEX_DIST_DIR}"
+            VERBATIM)
+    else()
+        add_custom_command(TARGET dist POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E echo
+                "dist: Inno Setup (ISCC.exe) not found; portable zip written to ${NULLEX_DIST_DIR}"
+            VERBATIM)
+    endif()
 endif()
 
 if(NULLEX_BUILD_TESTS)
