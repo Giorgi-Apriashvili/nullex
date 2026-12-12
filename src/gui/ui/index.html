@@ -20,6 +20,9 @@
           <button id="btnAddNet" class="icon-btn" title="Add network (Ctrl+N)" aria-label="Add network">
             <svg viewBox="0 0 16 16" width="15" height="15"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           </button>
+          <button id="btnServerList" class="icon-btn" title="Server list (Ctrl+L)" aria-label="Server list">
+            <svg viewBox="0 0 16 16" width="15" height="15"><rect x="2.2" y="2.6" width="11.6" height="4.2" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.35"/><rect x="2.2" y="9.2" width="11.6" height="4.2" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.35"/><circle cx="4.8" cy="4.7" r="0.8" fill="currentColor"/><circle cx="4.8" cy="11.3" r="0.8" fill="currentColor"/></svg>
+          </button>
           <button id="btnSettings" class="icon-btn" title="Settings (Ctrl+,)" aria-label="Settings">
             <svg viewBox="0 0 16 16" width="15" height="15"><circle cx="8" cy="8" r="2.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
           </button>
@@ -161,6 +164,29 @@
     <div class="palette">
       <input id="paletteInput" type="text" placeholder="Jump to channel, network, or run action..." autocomplete="off">
       <div id="paletteList" class="palette-list"></div>
+    </div>
+  </div>
+
+  <!-- Server List Modal (placed before networkModal so Edit/Add overlays cleanly) -->
+  <div id="serverListModal" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <div class="server-list-title">
+          <h2>Server List</h2>
+          <span id="serverListCount" class="pill mono">0</span>
+        </div>
+        <div class="server-list-head-actions">
+          <input id="serverListFilter" type="search" placeholder="Filter servers..." class="server-filter">
+          <button id="btnServerListAdd" class="btn btn-mint btn-sm" type="button">+ Add Server</button>
+          <button class="icon-btn modal-close" data-close="serverListModal">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body server-list-body" id="serverListBody"></div>
+      <div class="modal-foot">
+        <button id="btnConnectAll" class="btn btn-ghost" type="button">Connect All</button>
+        <div class="spacer"></div>
+        <button class="btn btn-ghost modal-close" data-close="serverListModal" type="button">Close</button>
+      </div>
     </div>
   </div>
 

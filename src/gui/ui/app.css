@@ -625,6 +625,32 @@ input:focus, select:focus { border-color: var(--mint); box-shadow: 0 0 0 2px var
 }
 .preset-chip:hover { border-color: var(--mint); color: var(--mint); }
 
+/* Server List modal */
+.server-list-title { display: flex; align-items: center; gap: 8px; }
+.server-list-head-actions { display: flex; align-items: center; gap: 8px; }
+.server-filter { width: 185px; height: 28px !important; font-size: 12px; }
+.server-list-body { display: flex; flex-direction: column; gap: 8px; min-height: 220px; }
+.server-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-void);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.server-card:hover { border-color: var(--border-strong); background: rgba(14, 19, 29, 0.7); }
+.server-card-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.server-card-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.server-card-name { font-weight: 600; color: #fff; font-size: 13.5px; }
+.server-card-addr { font-size: 12px; color: var(--fg-muted); }
+.server-card-sub { font-size: 11.5px; color: var(--fg-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.server-card-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.pill-mint { border-color: rgba(142, 250, 196, 0.3); background: var(--mint-dim); color: var(--mint); }
+.server-empty { text-align: center; padding: 36px 16px; color: var(--fg-muted); }
+
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--fg-muted); }
 .field.span-2 { grid-column: span 2; }

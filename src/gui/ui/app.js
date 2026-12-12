@@ -666,7 +666,8 @@
       }
     }
     const actions = [
-      { label: 'Add IRC Network...', hint: 'Action', run: () => openNetworkModal(null) },
+      { label: 'Open Server List', hint: 'Ctrl+L', run: () => openServerListModal() },
+      { label: 'Add IRC Network...', hint: 'Ctrl+N', run: () => openNetworkModal(null) },
       { label: 'Open Settings', hint: 'Ctrl+,', run: () => openSettingsModal('appearance') },
       { label: 'Search Logs', hint: 'Ctrl+F', run: () => openSearchDrawer() },
       { label: 'Check for Updates', hint: 'GitHub Releases', run: () => post({ type: 'checkUpdate' }) },
@@ -718,6 +719,80 @@
       net: scope === 'all' ? '' : state.activeNet,
       target: scope === 'buffer' ? state.activeTarget : '',
     });
+  };
+
+  // --- Server List Modal ---
+  const renderServerList = () => {
+    const body = $('serverListBody');
+    const q = ($('serverListFilter').value || '').trim().toLowerCase();
+    const nets = state.config.networks || [];
+    const filtered = q
+      ? nets.filter((n) => `${n.name} ${n.host} ${n.nick} ${(n.autoJoin || []).join(' ')}`.toLowerCase().includes(q))
+      : nets;
+
+    $('serverListCount').textContent = String(nets.length);
+    body.innerHTML = '';
+
+    if (!filtered.length) {
+      body.appendChild(el('div', 'server-empty', nets.length ? 'No matching servers.' : 'No servers configured yet. Click "+ Add Server" to get started.'));
+      return;
+    }
+
+    for (const cfgNet of filtered) {
+      const live = state.networks.get(cfgNet.id) || { state: 'disconnected', nick: cfgNet.nick };
+      const isActive = live.state === 'connected' || live.state === 'connecting' || live.state === 'registering';
+
+      const card = el('div', 'server-card');
+      const main = el('div', 'server-card-main');
+
+      const top = el('div', 'server-card-top');
+      top.appendChild(el('span', `status-dot ${live.error ? 'error' : live.state}`));
+      top.appendChild(el('span', 'server-card-name', cfgNet.name || cfgNet.host));
+      top.appendChild(el('span', 'server-card-addr mono', `${cfgNet.host}:${cfgNet.port}`));
+      top.appendChild(el('span', `pill mono${cfgNet.tls ? ' pill-mint' : ''}`, cfgNet.tls ? 'TLS' : 'Plain'));
+      if (cfgNet.sasl && cfgNet.sasl !== 'none') {
+        top.appendChild(el('span', 'pill mono', `SASL ${cfgNet.sasl.toUpperCase()}`));
+      }
+      if (cfgNet.autoConnect) top.appendChild(el('span', 'pill', 'Auto'));
+      if (live.state === 'connected' && typeof live.latencyMs === 'number' && live.latencyMs >= 0) {
+        top.appendChild(el('span', 'pill mono', `${live.latencyMs}ms`));
+      }
+      main.appendChild(top);
+
+      const joinStr = (cfgNet.autoJoin || []).length ? ` \u00b7 ${(cfgNet.autoJoin || []).join(', ')}` : '';
+      const subText = `${live.nick || cfgNet.nick}${joinStr}${live.error ? ` \u00b7 ${live.error}` : ''}`;
+      main.appendChild(el('div', 'server-card-sub mono', subText));
+      card.appendChild(main);
+
+      const actions = el('div', 'server-card-actions');
+      const connBtn = el('button', `btn btn-sm ${isActive ? 'btn-ghost' : 'btn-mint'}`, isActive ? 'Disconnect' : 'Connect');
+      connBtn.type = 'button';
+      connBtn.onclick = () => {
+        post({ type: isActive ? 'disconnect' : 'connect', net: cfgNet.id });
+        if (!isActive) selectBuffer(cfgNet.id, '*status');
+      };
+      const editBtn = el('button', 'btn btn-sm btn-ghost', 'Edit');
+      editBtn.type = 'button';
+      editBtn.onclick = () => openNetworkModal(cfgNet.id);
+
+      const delBtn = el('button', 'icon-btn', '\u00d7');
+      delBtn.type = 'button';
+      delBtn.title = `Remove ${cfgNet.name || cfgNet.host}`;
+      delBtn.onclick = () => post({ type: 'removeNetwork', net: cfgNet.id });
+
+      actions.appendChild(connBtn);
+      actions.appendChild(editBtn);
+      actions.appendChild(delBtn);
+      card.appendChild(actions);
+      body.appendChild(card);
+    }
+  };
+
+  const openServerListModal = () => {
+    $('serverListFilter').value = '';
+    renderServerList();
+    $('serverListModal').classList.remove('hidden');
+    $('serverListFilter').focus();
   };
 
   // --- Network Modal ---
@@ -1007,6 +1082,7 @@
         }
         renderSidebar();
         renderHeader();
+        if (!$('serverListModal').classList.contains('hidden')) renderServerList();
         if (state.activeNet) selectBuffer(state.activeNet, state.activeTarget);
         break;
       case 'configUpdated':
@@ -1022,6 +1098,7 @@
         if (!state.networkOrder.includes(ev.net)) state.networkOrder.push(ev.net);
         renderSidebar();
         if (ev.net === state.activeNet) renderHeader();
+        if (!$('serverListModal').classList.contains('hidden')) renderServerList();
         break;
       }
       case 'buffers': {
@@ -1168,6 +1245,20 @@
     }
 
     $('btnAddNet').onclick = () => openNetworkModal(null);
+    $('btnServerList').onclick = openServerListModal;
+    $('btnServerListAdd').onclick = () => openNetworkModal(null);
+    $('serverListFilter').oninput = renderServerList;
+    $('btnConnectAll').onclick = () => {
+      for (const n of state.config.networks || []) {
+        const live = state.networks.get(n.id);
+        if (!live || live.state === 'disconnected' || live.state === 'reconnecting') {
+          post({ type: 'connect', net: n.id });
+        }
+      }
+    };
+    $('serverListModal').onclick = (e) => {
+      if (e.target === $('serverListModal')) $('serverListModal').classList.add('hidden');
+    };
     $('btnHeroAdd').onclick = () => openNetworkModal(null);
     $('btnHeroConnect').onclick = () => state.activeNet && post({ type: 'connect', net: state.activeNet });
     $('btnSettings').onclick = () => openSettingsModal('appearance');
@@ -1347,6 +1438,7 @@
       else if (e.ctrlKey && e.key.toLowerCase() === 'm') { e.preventDefault(); $('btnToggleMembers').click(); }
       else if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettingsModal('appearance'); }
       else if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); openNetworkModal(null); }
+      else if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); openServerListModal(); }
       else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault();
         const flat = [];
@@ -1363,9 +1455,15 @@
         closeContextMenu();
         closeComplete();
         closePalette();
-        $('networkModal').classList.add('hidden');
-        $('settingsModal').classList.add('hidden');
-        if (!$('searchDrawer').classList.contains('hidden')) closeSearchDrawer();
+        if (!$('networkModal').classList.contains('hidden')) {
+          $('networkModal').classList.add('hidden');
+        } else if (!$('serverListModal').classList.contains('hidden')) {
+          $('serverListModal').classList.add('hidden');
+        } else if (!$('settingsModal').classList.contains('hidden')) {
+          $('settingsModal').classList.add('hidden');
+        } else if (!$('searchDrawer').classList.contains('hidden')) {
+          closeSearchDrawer();
+        }
       }
     });
 
