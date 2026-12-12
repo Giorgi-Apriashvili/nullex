@@ -237,3 +237,92 @@ TEST_CASE("IrcManager parallel IRCv3 sessions with SASL, auto-join, mentions, an
 
     std::filesystem::remove_all(root, ec);
 }
+
+TEST_CASE("IrcSession Save & Connect while connecting or already connected never crashes") {
+    const std::string sasl_b64 = base64_encode(std::string("giorgi\0giorgi\0secret42", 22));
+    MiniIrcServer srv(sasl_b64);
+
+    const auto root = std::filesystem::temp_directory_path() / L"nullex_test_reconnect";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+
+    ManagerOptions opts;
+    opts.config_path = root / L"config.json";
+    opts.secrets_path = root / L"secrets.dpapi";
+    opts.logs_dir = root / L"logs";
+    opts.worker_threads = 4;
+    opts.io_threads = 2;
+
+    {
+        IrcManager mgr(opts);
+        std::mutex mu;
+        std::condition_variable cv;
+        std::atomic<bool> saw_first{false};
+        std::atomic<bool> saw_third{false};
+
+        mgr.set_callbacks(
+            [&] {
+                std::scoped_lock lock(mu);
+                cv.notify_all();
+            },
+            [&](NotificationEvent n) {
+                if (n.target == "#nullex") {
+                    if (n.text.find("giorgi2") != std::string::npos) saw_first.store(true);
+                    if (n.text.find("giorgi3") != std::string::npos) saw_third.store(true);
+                    std::scoped_lock lock(mu);
+                    cv.notify_all();
+                }
+            });
+
+        REQUIRE(mgr.start().has_value());
+
+        NetworkConfig net;
+        net.id = "reconn";
+        net.name = "Reconn";
+        net.host = "127.0.0.1";
+        net.port = srv.port();
+        net.tls = false;
+        net.nick = "giorgi";
+        net.sasl = SaslMechanism::plain;
+        net.sasl_username = "giorgi";
+        net.auto_join = {"#nullex"};
+        REQUIRE(mgr.upsert_network(net, "secret42", std::nullopt).has_value());
+
+        // 1. Trigger Save & Connect repeatedly while still connecting.
+        mgr.connect_network("reconn");
+        net.nick = "giorgi2";
+        REQUIRE(mgr.upsert_network(net, std::nullopt, std::nullopt).has_value());
+        mgr.connect_network("reconn");
+
+        {
+            std::unique_lock lock(mu);
+            REQUIRE(cv.wait_for(lock, std::chrono::seconds(8), [&] { return saw_first.load(); }));
+        }
+
+        // 2. Now already connected: edit preferences and Save & Connect again.
+        net.nick = "giorgi3";
+        REQUIRE(mgr.upsert_network(net, std::nullopt, std::nullopt).has_value());
+        mgr.connect_network("reconn");
+
+        {
+            std::unique_lock lock(mu);
+            REQUIRE(cv.wait_for(lock, std::chrono::seconds(8), [&] { return saw_third.load(); }));
+        }
+
+        const auto state = mgr.full_state_json();
+        const auto* nets = state.find("networks");
+        REQUIRE(nets != nullptr);
+        bool saw_giorgi3 = false;
+        for (const auto& n : nets->array_val) {
+            if (n.string_of("net") == "reconn") {
+                CHECK(n.string_of("state").value_or("") == "connected");
+                saw_giorgi3 = (n.string_of("nick").value_or("") == "giorgi3");
+            }
+        }
+        CHECK(saw_giorgi3);
+
+        mgr.stop();
+    }
+
+    std::filesystem::remove_all(root, ec);
+}

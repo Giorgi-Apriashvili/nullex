@@ -97,9 +97,9 @@ public:
     [[nodiscard]] core::json::Value buffer_members_json(std::string_view target) const;
 
 private:
-    void on_transport_connected(std::optional<net::TlsInfo> tls);
-    void on_transport_data(std::span<const std::uint8_t> data);
-    void on_transport_closed(std::string reason);
+    void on_transport_connected(std::uint64_t gen, std::optional<net::TlsInfo> tls);
+    void on_transport_data(std::uint64_t gen, std::span<const std::uint8_t> data);
+    void on_transport_closed(std::uint64_t gen, std::string reason);
 
     void handle_message_locked(const Message& msg, std::vector<core::json::Value>& ui_events,
                                std::optional<NotificationEvent>& notify);
@@ -136,7 +136,9 @@ private:
 
     mutable std::mutex mutex_;
     core::NetworkConfig config_;
+    std::uint64_t conn_gen_ = 0;
     std::shared_ptr<net::IocpConnection> conn_;
+    std::vector<std::string> pre_conn_wire_;
     LineFramer framer_;
     ISupport isupport_;
 

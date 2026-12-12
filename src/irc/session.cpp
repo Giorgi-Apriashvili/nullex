@@ -105,7 +105,11 @@ void IrcSession::sort_member_prefixes_locked(MemberInfo& m) const {
 }
 
 void IrcSession::send_raw_locked(std::string_view wire_line) {
-    if (conn_ && conn_->is_open()) conn_->send(wire_line);
+    if (conn_ && conn_->is_open()) {
+        conn_->send(wire_line);
+    } else if (!conn_ && (state_ == ConnState::connecting || state_ == ConnState::registering)) {
+        pre_conn_wire_.emplace_back(wire_line);
+    }
 }
 
 void IrcSession::append_entry_locked(BufferState& buf, EntryKind kind, std::string sender,
@@ -154,10 +158,18 @@ void IrcSession::append_entry_locked(BufferState& buf, EntryKind kind, std::stri
 void IrcSession::connect() {
     std::vector<core::json::Value> events;
     net::ConnectOptions opts;
+    std::shared_ptr<net::IocpConnection> old_conn;
+    std::uint64_t gen = 0;
     {
         std::scoped_lock lock(mutex_);
-        if (conn_) conn_->close();
-        conn_.reset();
+        // Advance generation first so any synchronous/async callbacks from the
+        // superseded connection are ignored and never clobber the new attempt.
+        gen = ++conn_gen_;
+        if (conn_ && conn_->is_open() && state_ == ConnState::connected) {
+            conn_->send(format_wire_line("QUIT", {config_.quit_message}, true));
+        }
+        old_conn = std::move(conn_);
+        pre_conn_wire_.clear();
         framer_.clear();
         avail_caps_.clear();
         enabled_caps_.clear();
@@ -172,6 +184,9 @@ void IrcSession::connect() {
         next_reconnect_ms_ = 0;
         latency_ms_ = -1;
         last_error_.clear();
+        for (auto& [_, buf] : buffers_) {
+            if (buf.is_channel) buf.joined = false;
+        }
         active_nick_ = config_.nick.empty() ? "nullex_user" : config_.nick;
         state_ = ConnState::connecting;
 
@@ -189,28 +204,39 @@ void IrcSession::connect() {
                                         config_.tls ? "TLS" : "plaintext"),
                             core::now_epoch_ms(), false, false, {}, events);
         events.push_back(status_event_locked());
+        events.push_back(buffers_event_locked());
     }
+    // Close the superseded connection strictly outside mutex_ to avoid re-entrant locking.
+    if (old_conn) old_conn->close();
     flush_events(std::move(events), std::nullopt);
 
     std::weak_ptr<IrcSession> weak = shared_from_this();
     net::ConnectionCallbacks cbs;
-    cbs.on_connected = [weak](std::optional<net::TlsInfo> tls) {
-        if (auto s = weak.lock()) s->on_transport_connected(std::move(tls));
+    cbs.on_connected = [weak, gen](std::optional<net::TlsInfo> tls) {
+        if (auto s = weak.lock()) s->on_transport_connected(gen, std::move(tls));
     };
-    cbs.on_data = [weak](std::span<const std::uint8_t> data) {
-        if (auto s = weak.lock()) s->on_transport_data(data);
+    cbs.on_data = [weak, gen](std::span<const std::uint8_t> data) {
+        if (auto s = weak.lock()) s->on_transport_data(gen, data);
     };
-    cbs.on_closed = [weak](std::string reason) {
-        if (auto s = weak.lock()) s->on_transport_closed(std::move(reason));
+    cbs.on_closed = [weak, gen](std::string reason) {
+        if (auto s = weak.lock()) s->on_transport_closed(gen, std::move(reason));
     };
 
     auto c = transport_.connect(std::move(opts), std::move(cbs));
-    std::scoped_lock lock(mutex_);
-    if (manual_disconnect_) {
-        c->close();
-    } else {
-        conn_ = std::move(c);
+    std::shared_ptr<net::IocpConnection> discard;
+    {
+        std::scoped_lock lock(mutex_);
+        if (manual_disconnect_ || conn_gen_ != gen) {
+            discard = std::move(c);
+        } else {
+            conn_ = std::move(c);
+            for (const auto& line : pre_conn_wire_) {
+                if (conn_->is_open()) conn_->send(line);
+            }
+            pre_conn_wire_.clear();
+        }
     }
+    if (discard) discard->close();
 }
 
 void IrcSession::disconnect(std::string_view reason) {
@@ -218,8 +244,10 @@ void IrcSession::disconnect(std::string_view reason) {
     std::shared_ptr<net::IocpConnection> to_close;
     {
         std::scoped_lock lock(mutex_);
+        ++conn_gen_;
         manual_disconnect_ = true;
         next_reconnect_ms_ = 0;
+        pre_conn_wire_.clear();
         if (conn_ && conn_->is_open()) {
             const std::string_view msg = reason.empty() ? std::string_view(config_.quit_message) : reason;
             send_raw_locked(format_wire_line("QUIT", {msg}, true));
@@ -261,11 +289,11 @@ void IrcSession::begin_registration_locked() {
     send_raw_locked(format_wire_line("USER", {user, "0", "*", real}, true));
 }
 
-void IrcSession::on_transport_connected(std::optional<net::TlsInfo> tls) {
+void IrcSession::on_transport_connected(std::uint64_t gen, std::optional<net::TlsInfo> tls) {
     std::vector<core::json::Value> events;
     {
         std::scoped_lock lock(mutex_);
-        if (manual_disconnect_) return;
+        if (manual_disconnect_ || gen != conn_gen_) return;
         tls_info_ = std::move(tls);
         state_ = ConnState::registering;
         last_rx_ms_ = core::now_epoch_ms();
@@ -288,11 +316,12 @@ void IrcSession::on_transport_connected(std::optional<net::TlsInfo> tls) {
     flush_events(std::move(events), std::nullopt);
 }
 
-void IrcSession::on_transport_data(std::span<const std::uint8_t> data) {
+void IrcSession::on_transport_data(std::uint64_t gen, std::span<const std::uint8_t> data) {
     std::vector<core::json::Value> events;
     std::vector<NotificationEvent> notifs;
     {
         std::scoped_lock lock(mutex_);
+        if (gen != conn_gen_) return;
         last_rx_ms_ = core::now_epoch_ms();
         const auto lines = framer_.feed(data);
         for (const auto& line : lines) {
@@ -311,11 +340,13 @@ void IrcSession::on_transport_data(std::span<const std::uint8_t> data) {
     }
 }
 
-void IrcSession::on_transport_closed(std::string reason) {
+void IrcSession::on_transport_closed(std::uint64_t gen, std::string reason) {
     std::vector<core::json::Value> events;
     {
         std::scoped_lock lock(mutex_);
+        if (gen != conn_gen_) return;
         conn_.reset();
+        pre_conn_wire_.clear();
         tls_info_.reset();
         latency_ms_ = -1;
         for (auto& [_, buf] : buffers_) {

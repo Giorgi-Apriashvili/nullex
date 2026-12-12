@@ -495,6 +495,14 @@ private:
         if (!parsed || parsed->networks.empty()) return;
 
         auto net = std::move(parsed->networks.front());
+        // Preserve fields not exposed in the network modal when editing an existing entry.
+        if (!net.id.empty()) {
+            const auto existing_cfg = manager_->config_copy();
+            if (const auto* old_net = existing_cfg.find_network(net.id)) {
+                if (net.perform.empty()) net.perform = old_net->perform;
+                if (net.quit_message.empty()) net.quit_message = old_net->quit_message;
+            }
+        }
         std::optional<std::string> sasl_pass;
         if (auto p = doc.string_of("saslPassword")) sasl_pass = std::move(*p);
         std::optional<std::string> srv_pass;

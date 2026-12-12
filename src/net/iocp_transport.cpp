@@ -317,13 +317,21 @@ struct IocpConnection::State : std::enable_shared_from_this<IocpConnection::Stat
                 if (auto r = tls->encrypt(data); !r) {
                     err = r.error();
                 } else {
-                    queue_raw_locked(tls->take_outgoing());
+                    err = queue_raw_locked(tls->take_outgoing());
                 }
             } else {
-                queue_raw_locked(std::vector<std::uint8_t>(data.begin(), data.end()));
+                err = queue_raw_locked(std::vector<std::uint8_t>(data.begin(), data.end()));
             }
         }
-        if (!err.empty()) fail_and_close(std::move(err));
+        if (!err.empty()) {
+            // Dispatch asynchronously so send() never re-enters on_closed synchronously.
+            if (auto tr = transport.lock()) {
+                auto self = shared_from_this();
+                tr->dns_pool.post([self = std::move(self), e = std::move(err)]() mutable {
+                    self->fail_and_close(std::move(e));
+                });
+            }
+        }
     }
 
     void flush_pending_plain_locked(std::string& out_err) {
