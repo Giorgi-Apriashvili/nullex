@@ -1004,6 +1004,8 @@
   const switchSettingsTab = (name) => {
     document.querySelectorAll('.settings-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
     document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== name));
+    const sc = document.querySelector('.settings-content');
+    if (sc) sc.scrollTop = 0;
   };
 
   const saveSettings = () => {

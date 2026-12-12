@@ -240,7 +240,7 @@
 
   <!-- Settings & About Modal -->
   <div id="settingsModal" class="modal-backdrop hidden">
-    <div class="modal modal-lg">
+    <div class="modal modal-lg settings-modal">
       <div class="modal-head">
         <h2>Settings</h2>
         <button class="icon-btn modal-close" data-close="settingsModal">&times;</button>
@@ -273,29 +273,36 @@
               </div>
             </div>
             <div class="font-picker-row">
-              <div class="font-picker-controls">
-                <label class="field">
-                  <span>Font Family</span>
-                  <input id="setFontFilter" type="search" placeholder="Filter installed fonts...">
-                </label>
+              <div class="field">
+                <div class="field-head">
+                  <label for="setFontFamily">Font Family</label>
+                  <input id="setFontFilter" class="font-filter" type="search" placeholder="Filter fonts...">
+                </div>
                 <select id="setFontFamily" aria-label="Font family"></select>
               </div>
-              <label class="field"><span>Size (px)</span><input id="setFontSize" type="number" min="10" max="22" value="13"></label>
+              <div class="field">
+                <div class="field-head"><label for="setFontSize">Size (px)</label></div>
+                <input id="setFontSize" type="number" min="10" max="22" value="13">
+              </div>
             </div>
             <div id="fontPreview" class="font-preview">
               <div><span class="pv-ts">22:14</span><span class="pv-nick">@alice</span><span>Zero noise. Pure relay — 0123456789 != =&gt; -&gt;</span></div>
               <div><span class="pv-ts">22:15</span><span class="pv-act">* nullex runs over TLS 1.3 (AES-256)</span></div>
             </div>
-            <label class="toggle-row"><div><strong>Use selected font across entire UI</strong><p>Apply your chosen font to sidebars, headers, and dialogs too.</p></div><input id="setMonoUi" type="checkbox"></label>
-            <label class="toggle-row"><div><strong>Compact IRC density</strong><p>Classic single-line timestamps and nick columns.</p></div><input id="setCompact" type="checkbox"></label>
-            <label class="toggle-row"><div><strong>Show timestamps</strong><p>Display local time beside messages.</p></div><input id="setTimestamps" type="checkbox"></label>
-            <label class="toggle-row"><div><strong>Include seconds in timestamps</strong><p>Format timestamps as HH:MM:SS.</p></div><input id="setSeconds" type="checkbox"></label>
-            <label class="toggle-row"><div><strong>Show join / part / quit events</strong><p>Display channel membership changes inline.</p></div><input id="setJoinPart" type="checkbox"></label>
+            <div class="toggle-list">
+              <label class="toggle-row"><div><strong>Use selected font across entire UI</strong><p>Apply your chosen font to sidebars, headers, and dialogs too.</p></div><input id="setMonoUi" type="checkbox"></label>
+              <label class="toggle-row"><div><strong>Compact IRC density</strong><p>Classic single-line timestamps and nick columns.</p></div><input id="setCompact" type="checkbox"></label>
+              <label class="toggle-row"><div><strong>Show timestamps</strong><p>Display local time beside messages.</p></div><input id="setTimestamps" type="checkbox"></label>
+              <label class="toggle-row"><div><strong>Include seconds in timestamps</strong><p>Format timestamps as HH:MM:SS.</p></div><input id="setSeconds" type="checkbox"></label>
+              <label class="toggle-row"><div><strong>Show join / part / quit events</strong><p>Display channel membership changes inline.</p></div><input id="setJoinPart" type="checkbox"></label>
+            </div>
           </div>
           <div class="tab-pane hidden" data-pane="notifications">
-            <label class="toggle-row"><div><strong>Notify on mentions</strong><p>Show Windows 11 toast notifications when highlighted.</p></div><input id="setNotifyMentions" type="checkbox"></label>
-            <label class="toggle-row"><div><strong>Notify on direct messages</strong><p>Alert on incoming private messages when unfocused.</p></div><input id="setNotifyDm" type="checkbox"></label>
-            <label class="toggle-row"><div><strong>Minimize to system tray on close</strong><p>Stay connected in the background when closing the window.</p></div><input id="setTray" type="checkbox"></label>
+            <div class="toggle-list">
+              <label class="toggle-row"><div><strong>Notify on mentions</strong><p>Show Windows 11 toast notifications when highlighted.</p></div><input id="setNotifyMentions" type="checkbox"></label>
+              <label class="toggle-row"><div><strong>Notify on direct messages</strong><p>Alert on incoming private messages when unfocused.</p></div><input id="setNotifyDm" type="checkbox"></label>
+              <label class="toggle-row"><div><strong>Minimize to system tray on close</strong><p>Stay connected in the background when closing the window.</p></div><input id="setTray" type="checkbox"></label>
+            </div>
             <label class="field"><span>Highlight Keywords (comma-separated)</span><input id="setHighlights" placeholder="nullex, build, deploy"></label>
           </div>
           <div class="tab-pane hidden" data-pane="logging">
