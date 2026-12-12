@@ -71,6 +71,8 @@
     webviewVersion: '',
     installMode: 'portable',
     license: '',
+    fontLicense: '',
+    systemFonts: [],
     config: { networks: [], ui: {} },
     presets: [],
     hasSecrets: {},
@@ -114,12 +116,19 @@
     setTimeout(() => t.remove(), 4200);
   };
 
+  const cssFontStack = (family) => {
+    const clean = (family || 'Geist Mono').replace(/["\\;\r\n]/g, '').trim() || 'Geist Mono';
+    return `"${clean}", "Geist Mono", "Cascadia Mono", Consolas, monospace`;
+  };
+
   // --- Layout & Config Application ---
   const applyUiConfig = () => {
     const ui = state.config.ui || {};
+    document.documentElement.style.setProperty('--font-mono', cssFontStack(ui.fontFamily));
     document.documentElement.style.setProperty('--msg-size', `${ui.fontSize || 13}px`);
     document.documentElement.style.setProperty('--sidebar-w', `${ui.sidebarWidth || 248}px`);
     document.documentElement.style.setProperty('--members-w', `${ui.membersWidth || 224}px`);
+    document.body.classList.toggle('mono-ui', !!ui.monoUi);
 
     const feed = $('messageFeed');
     feed.classList.toggle('compact', !!ui.compactMode);
@@ -796,13 +805,65 @@
   };
 
   // --- Settings & Updates Modal ---
+  const populateFontPicker = (selected, filter = '') => {
+    const sel = $('setFontFamily');
+    const q = filter.trim().toLowerCase();
+    const list = state.systemFonts.length
+      ? state.systemFonts
+      : [{ name: 'Geist Mono', mono: true, bundled: true }];
+    const current = selected || 'Geist Mono';
+
+    const bundled = [];
+    const mono = [];
+    const other = [];
+    let matchedCurrent = false;
+    for (const f of list) {
+      if (q && !f.name.toLowerCase().includes(q) && f.name.toLowerCase() !== current.toLowerCase()) {
+        continue;
+      }
+      if (f.name.toLowerCase() === current.toLowerCase()) matchedCurrent = true;
+      if (f.bundled) bundled.push(f);
+      else if (f.mono) mono.push(f);
+      else other.push(f);
+    }
+    if (!matchedCurrent) bundled.push({ name: current, mono: true, bundled: false });
+
+    sel.innerHTML = '';
+    const addGroup = (label, items) => {
+      if (!items.length) return;
+      const g = document.createElement('optgroup');
+      g.label = label;
+      for (const f of items) {
+        const opt = document.createElement('option');
+        opt.value = f.name;
+        opt.textContent = f.bundled ? `${f.name} (Bundled Default)` : f.name;
+        g.appendChild(opt);
+      }
+      sel.appendChild(g);
+    };
+    addGroup('Bundled', bundled);
+    addGroup('Installed Monospace', mono);
+    addGroup('Other Installed Fonts', other);
+    sel.value = current;
+  };
+
+  const updateFontPreview = () => {
+    const pv = $('fontPreview');
+    pv.style.fontFamily = cssFontStack($('setFontFamily').value);
+    pv.style.fontSize = `${Math.max(10, Math.min(22, Number($('setFontSize').value) || 13))}px`;
+  };
+
   const openSettingsModal = (tab = 'appearance') => {
     const ui = state.config.ui || {};
+    $('setFontFilter').value = '';
+    populateFontPicker(ui.fontFamily || 'Geist Mono');
+    $('setMonoUi').checked = !!ui.monoUi;
     $('setCompact').checked = !!ui.compactMode;
     $('setTimestamps').checked = ui.showTimestamps !== false;
     $('setSeconds').checked = !!ui.timestampSeconds;
     $('setJoinPart').checked = ui.showJoinPart !== false;
     $('setFontSize').value = String(ui.fontSize || 13);
+    updateFontPreview();
     $('setNotifyMentions').checked = ui.notifyMentions !== false;
     $('setNotifyDm').checked = ui.notifyDm !== false;
     $('setTray').checked = ui.minimizeToTray !== false;
@@ -811,8 +872,10 @@
     $('setIgnores').value = (ui.ignoredNicks || []).join(', ');
     $('setAutoUpdate').checked = ui.autoCheckUpdates !== false;
     $('aboutInstallMode').textContent = `Install mode: ${state.installMode} \u00b7 SHA-256 verified updates`;
-    $('aboutMeta').textContent = `Nullex v${state.version}\nEngine: Modern C++23 \u00b7 IOCP + Schannel TLS 1.3\nWebView2 Runtime: ${state.webviewVersion || 'system'}\nPlatform: Windows 11 x64`;
-    $('licenseText').textContent = state.license || 'MIT License';
+    $('aboutMeta').textContent = `Nullex v${state.version}\nEngine: Modern C++23 \u00b7 IOCP + Schannel TLS 1.3\nFont: Geist Mono (SIL OFL 1.1)\nWebView2 Runtime: ${state.webviewVersion || 'system'}\nPlatform: Windows 11 x64`;
+    const notices = [state.license || 'MIT License'];
+    if (state.fontLicense) notices.push('--- Geist Mono (SIL OFL 1.1) ---\n\n' + state.fontLicense);
+    $('licenseText').textContent = notices.join('\n\n');
 
     switchSettingsTab(tab);
     $('settingsModal').classList.remove('hidden');
@@ -825,6 +888,8 @@
 
   const saveSettings = () => {
     const ui = Object.assign({}, state.config.ui || {}, {
+      fontFamily: $('setFontFamily').value || 'Geist Mono',
+      monoUi: $('setMonoUi').checked,
       compactMode: $('setCompact').checked,
       showTimestamps: $('setTimestamps').checked,
       timestampSeconds: $('setSeconds').checked,
@@ -913,6 +978,8 @@
         state.webviewVersion = ev.webviewVersion || state.webviewVersion;
         state.installMode = ev.installMode || state.installMode;
         state.license = ev.license || state.license;
+        state.fontLicense = ev.fontLicense || state.fontLicense;
+        state.systemFonts = ev.systemFonts || state.systemFonts;
         state.config = ev.config || state.config;
         state.presets = ev.presets || state.presets;
         state.hasSecrets = ev.hasSecrets || {};
@@ -1216,6 +1283,12 @@
       $('networkModal').classList.add('hidden');
     };
     $('btnSaveSettings').onclick = saveSettings;
+    $('setFontFilter').oninput = () => {
+      populateFontPicker($('setFontFamily').value, $('setFontFilter').value);
+      updateFontPreview();
+    };
+    $('setFontFamily').onchange = updateFontPreview;
+    $('setFontSize').oninput = updateFontPreview;
     $('btnCheckUpdateNow').onclick = () => post({ type: 'checkUpdate' });
     $('btnInstallUpdate').onclick = () => post({ type: 'installUpdate' });
     $('btnSettingsInstallUpdate').onclick = () => {

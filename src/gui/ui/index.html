@@ -229,11 +229,25 @@
         </div>
         <div class="settings-content">
           <div class="tab-pane" data-pane="appearance">
+            <div class="font-picker-row">
+              <div class="font-picker-controls">
+                <label class="field">
+                  <span>Font Family</span>
+                  <input id="setFontFilter" type="search" placeholder="Filter installed fonts...">
+                </label>
+                <select id="setFontFamily" aria-label="Font family"></select>
+              </div>
+              <label class="field"><span>Size (px)</span><input id="setFontSize" type="number" min="10" max="22" value="13"></label>
+            </div>
+            <div id="fontPreview" class="font-preview">
+              <div><span class="pv-ts">22:14</span><span class="pv-nick">@alice</span><span>Zero noise. Pure relay — 0123456789 != =&gt; -&gt;</span></div>
+              <div><span class="pv-ts">22:15</span><span class="pv-act">* nullex runs over TLS 1.3 (AES-256)</span></div>
+            </div>
+            <label class="toggle-row"><div><strong>Use selected font across entire UI</strong><p>Apply your chosen font to sidebars, headers, and dialogs too.</p></div><input id="setMonoUi" type="checkbox"></label>
             <label class="toggle-row"><div><strong>Compact IRC density</strong><p>Classic single-line timestamps and nick columns.</p></div><input id="setCompact" type="checkbox"></label>
             <label class="toggle-row"><div><strong>Show timestamps</strong><p>Display local time beside messages.</p></div><input id="setTimestamps" type="checkbox"></label>
             <label class="toggle-row"><div><strong>Include seconds in timestamps</strong><p>Format timestamps as HH:MM:SS.</p></div><input id="setSeconds" type="checkbox"></label>
             <label class="toggle-row"><div><strong>Show join / part / quit events</strong><p>Display channel membership changes inline.</p></div><input id="setJoinPart" type="checkbox"></label>
-            <label class="field"><span>Message Font Size (px)</span><input id="setFontSize" type="number" min="10" max="22" value="13"></label>
           </div>
           <div class="tab-pane hidden" data-pane="notifications">
             <label class="toggle-row"><div><strong>Notify on mentions</strong><p>Show Windows 11 toast notifications when highlighted.</p></div><input id="setNotifyMentions" type="checkbox"></label>

@@ -1,6 +1,7 @@
 #include "gui/app_host.hpp"
 
 #include "core/config.hpp"
+#include "core/fonts.hpp"
 #include "core/json.hpp"
 #include "core/util.hpp"
 #include "gui/resources.hpp"
@@ -423,6 +424,17 @@ private:
             state.set("webviewVersion", core::json::Value::string(webview_.browser_version()));
             state.set("license",
                       core::json::Value::string(std::string(embedded_license().value_or(""))));
+            state.set("fontLicense",
+                      core::json::Value::string(std::string(embedded_font_license().value_or(""))));
+            if (system_fonts_.empty()) system_fonts_ = core::enumerate_system_fonts();
+            core::json::Value fonts_arr = core::json::Value::array();
+            for (const auto& f : system_fonts_) {
+                fonts_arr.push(core::json::Value::object()
+                                   .set("name", core::json::Value::string(f.name))
+                                   .set("mono", core::json::Value::boolean(f.monospace))
+                                   .set("bundled", core::json::Value::boolean(f.bundled)));
+            }
+            state.set("systemFonts", std::move(fonts_arr));
             state.set("installMode",
                       core::json::Value::string(update::detect_install_mode() ==
                                                         update::InstallMode::installer
@@ -677,6 +689,7 @@ private:
     std::unique_ptr<irc::IrcManager> manager_;
     WebViewHost webview_;
     TrayIcon tray_;
+    std::vector<core::FontEntry> system_fonts_;
 
     std::optional<update::CheckResult> last_update_check_;
     std::atomic<bool> update_busy_{false};
