@@ -12,7 +12,7 @@ A fast, parallelized, modern C++23 IRC client for Windows 11. Built for develope
 - **Native Windows 11 TLS 1.3 (Schannel)**: Zero external OpenSSL DLLs — uses Windows Schannel directly with OS certificate chain validation, optional SHA-256 certificate pinning, and client certificates (**SASL EXTERNAL / CertFP**).
 - **Full IRCv3 Protocol Support**: `CAP LS 302`, `sasl` (`PLAIN` & `EXTERNAL`), `server-time`, `message-tags`, `echo-message`, `multi-prefix`, `away-notify`, `account-notify`, `extended-join`, `chghost`, `setname`, `batch`, `draft/chathistory`, `msgid`, `userhost-in-names`, `cap-notify`, `invite-notify`, `standard-replies`, and `utf8only`.
 - **DPAPI Encrypted Credentials**: SASL and server passwords are protected at rest via Windows DPAPI (`CryptProtectData`), never stored in plaintext.
-- **Async Logging & Parallel Full-Text Search**: Off-thread batched JSONL logging under `%APPDATA%\Nullex\logs` with multi-threaded parallel log search (`Ctrl+F`).
+- **Async Plain-Text Logging & Parallel Search**: Off-thread batched readable `.log` files under `%APPDATA%\Nullex\logs` (with legacy `.jsonl` read support) and multi-threaded parallel log search (`Ctrl+F`).
 - **Minimalist Obsidian & Mint UI**: Native Windows 11 dark titlebar (`DWMWA_CAPTION_COLOR`), single self-contained static executable (`nullex.exe`), mIRC formatting & hex colors, smart message grouping & compact mode, tab completion, command palette (`Ctrl+K`), system tray & native Windows 11 mention/DM notifications.
 - **Verified Auto-Updates**: Checks GitHub Releases via WinHTTP, verifies downloads against `SHA256SUMS.txt` using Windows CNG SHA-256, and updates either the Inno Setup install or portable copy cleanly.
 

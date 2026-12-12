@@ -59,7 +59,8 @@ struct SearchQuery {
     std::size_t max_results = 200;
 };
 
-// Async batched JSONL log writer + parallel multi-threaded log searcher.
+// Async batched plain-text IRC log writer (.log, with legacy .jsonl read support)
+// and parallel multi-threaded log searcher.
 class LogStore {
 public:
     LogStore(core::ThreadPool& pool, std::filesystem::path root_dir = {});
@@ -86,6 +87,10 @@ public:
     [[nodiscard]] std::future<std::vector<ChatEntry>> search(SearchQuery query) const;
 
     [[nodiscard]] static std::string safe_filename(std::string_view raw);
+    [[nodiscard]] static std::string format_text_line(const ChatEntry& entry);
+    [[nodiscard]] static std::optional<ChatEntry> parse_text_line(std::string_view line,
+                                                                  std::string_view network_id = {},
+                                                                  std::string_view target = {});
 
 private:
     void writer_loop(std::stop_token st);
