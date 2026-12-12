@@ -62,6 +62,27 @@ else()
     target_compile_options(nullex_core PUBLIC -Wall -Wextra -Wpedantic)
 endif()
 
+if(WIN32)
+    include(FetchContent)
+    set(NULLEX_WEBVIEW2_VERSION 1.0.4191.47)
+    FetchContent_Declare(webview2
+        URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/${NULLEX_WEBVIEW2_VERSION}/microsoft.web.webview2.${NULLEX_WEBVIEW2_VERSION}.nupkg
+        URL_HASH SHA256=F492BBF547D0DA329553B6727435B677579B1E9F91CC9E4A1AD029366D5F23D0
+        DOWNLOAD_NAME webview2-${NULLEX_WEBVIEW2_VERSION}.zip
+        SOURCE_SUBDIR no-cmake-here)
+    FetchContent_MakeAvailable(webview2)
+
+    add_library(nullex_gui STATIC
+        src/gui/resources.cpp
+        src/gui/tray.cpp
+        src/gui/webview.cpp
+        src/gui/app_host.cpp)
+    target_include_directories(nullex_gui SYSTEM PRIVATE "${webview2_SOURCE_DIR}/build/native/include")
+    target_link_libraries(nullex_gui PUBLIC nullex_core
+        "${webview2_SOURCE_DIR}/build/native/x64/WebView2LoaderStatic.lib"
+        dwmapi shlwapi user32 gdi32 ole32 oleaut32 advapi32 version)
+endif()
+
 if(NULLEX_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
