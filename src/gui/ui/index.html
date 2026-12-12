@@ -291,7 +291,13 @@
             </div>
             <div class="toggle-list">
               <label class="toggle-row"><div><strong>Use selected font across entire UI</strong><p>Apply your chosen font to sidebars, headers, and dialogs too.</p></div><input id="setMonoUi" type="checkbox"></label>
-              <label class="toggle-row"><div><strong>Compact IRC density</strong><p>Classic single-line timestamps and nick columns.</p></div><input id="setCompact" type="checkbox"></label>
+              <div class="toggle-row layout-row">
+                <div><strong>Message layout</strong><p>Aligned nick column with vertical divider, or stacked chat threads.</p></div>
+                <div id="layoutPicker" class="seg-control" role="radiogroup" aria-label="Message layout">
+                  <button type="button" class="seg-btn" data-layout-pick="columns">IRC Columns</button>
+                  <button type="button" class="seg-btn" data-layout-pick="cozy">Cozy</button>
+                </div>
+              </div>
               <label class="toggle-row"><div><strong>Show timestamps</strong><p>Display local time beside messages.</p></div><input id="setTimestamps" type="checkbox"></label>
               <label class="toggle-row"><div><strong>Include seconds in timestamps</strong><p>Format timestamps as HH:MM:SS.</p></div><input id="setSeconds" type="checkbox"></label>
               <label class="toggle-row"><div><strong>Show join / part / quit events</strong><p>Display channel membership changes inline.</p></div><input id="setJoinPart" type="checkbox"></label>

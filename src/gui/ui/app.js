@@ -7,13 +7,26 @@
     }
   };
 
-  // Dark-calibrated readable nick palette (16 slots matching C++ nick_color_index).
+  // Perceptually spaced 16-hue dark-calibrated nick palette (matches C++ nick_color_index).
   const NICK_COLORS = [
-    '#8efac4', '#72d5ff', '#f5c26b', '#d09eff',
-    '#ff8ea1', '#7ce8c8', '#9db8ff', '#f7a572',
-    '#b5f279', '#67e4f2', '#f29be0', '#ffd27d',
-    '#8cd9a8', '#99c2ff', '#ff9e85', '#c7b8ff',
+    '#7ef5c0', '#6cc6ff', '#f6b868', '#d29bff',
+    '#ff889c', '#5cd9d5', '#ff9d76', '#b4e878',
+    '#94abff', '#f592d6', '#f2dc74', '#79d89c',
+    '#6ce3f7', '#ff9b6a', '#c7a6ff', '#f28b82',
   ];
+
+  // Semantic micro-glyphs for non-chat IRC status & presence events.
+  const EVENT_META = {
+    join:   { glyph: '\u2192', cls: 'ev-join',   label: 'Join' },
+    part:   { glyph: '\u2190', cls: 'ev-part',   label: 'Part' },
+    quit:   { glyph: '\u00d7', cls: 'ev-quit',   label: 'Quit' },
+    kick:   { glyph: '\u2298', cls: 'ev-kick',   label: 'Kick' },
+    nick:   { glyph: '\u21c4', cls: 'ev-nick',   label: 'Nick' },
+    mode:   { glyph: '\u00b1', cls: 'ev-mode',   label: 'Mode' },
+    topic:  { glyph: '\u25c8', cls: 'ev-topic',  label: 'Topic' },
+    error:  { glyph: '!',      cls: 'ev-error',  label: 'Error' },
+    system: { glyph: '\u00b7', cls: 'ev-system', label: 'System' },
+  };
 
   // mIRC 0..15 palette calibrated for dark obsidian contrast.
   const MIRC_COLORS = [
@@ -98,6 +111,8 @@
     updateDismissed: false,
     searchReqId: 0,
     pendingTheme: 'carbon',
+    pendingLayout: 'columns',
+    previewLayout: '',
     complete: { open: false, items: [], idx: 0, start: 0, end: 0 },
     palette: { items: [], idx: 0 },
   };
@@ -135,6 +150,20 @@
     document.documentElement.dataset.theme = t;
   };
 
+  const activeLayout = () =>
+    state.previewLayout || ((state.config.ui && state.config.ui.messageLayout) === 'cozy' ? 'cozy' : 'columns');
+
+  const applyFeedClasses = () => {
+    const ui = state.config.ui || {};
+    const feed = $('messageFeed');
+    const layout = activeLayout();
+    feed.classList.toggle('layout-columns', layout === 'columns');
+    feed.classList.toggle('layout-cozy', layout === 'cozy');
+    feed.classList.toggle('status-feed', state.activeTarget === '*status');
+    feed.classList.toggle('no-ts', ui.showTimestamps === false);
+    feed.classList.toggle('with-sec', !!ui.timestampSeconds);
+  };
+
   // --- Layout & Config Application ---
   const applyUiConfig = () => {
     const ui = state.config.ui || {};
@@ -145,10 +174,7 @@
     document.documentElement.style.setProperty('--members-w', `${ui.membersWidth || 224}px`);
     document.body.classList.toggle('mono-ui', !!ui.monoUi);
 
-    const feed = $('messageFeed');
-    feed.classList.toggle('compact', !!ui.compactMode);
-    feed.classList.toggle('no-ts', ui.showTimestamps === false);
-
+    applyFeedClasses();
     state.membersVisible = ui.showMembersPanel !== false;
     updateShellGrid();
   };
@@ -368,63 +394,183 @@
     return false;
   };
 
+  const prefixClass = (pfx) => {
+    if (!pfx) return '';
+    if ('~&@'.includes(pfx)) return 'pfx-op';
+    if (pfx === '%') return 'pfx-halfop';
+    return 'pfx-voice';
+  };
+
+  const renderEventText = (container, entry) => {
+    const t = entry.text || '';
+    if (entry.kind === 'topic' || entry.kind === 'system' || entry.kind === 'error') {
+      renderSpans(container, entry);
+      return;
+    }
+    const appendParts = (parts) => {
+      for (const [cls, val, link] of parts) {
+        if (!val) continue;
+        const s = el('span', cls);
+        if (link) appendLinkedText(s, val);
+        else s.textContent = val;
+        container.appendChild(s);
+      }
+    };
+    let m;
+    if (entry.kind === 'join' && (m = t.match(/^(\S+)\s+(joined)\s+(.*)$/))) {
+      appendParts([['ev-nick', m[1]], ['ev-verb', ` ${m[2]} `], ['ev-verb', m[3], true]]);
+      return;
+    }
+    if (entry.kind === 'part' && (m = t.match(/^(\S+)\s+(left)\s+(\S+)(?:\s+(\(.*\)))?$/))) {
+      appendParts([['ev-nick', m[1]], ['ev-verb', ` ${m[2]} ${m[3]}`], m[4] ? ['ev-reason', ` ${m[4]}`] : []]);
+      return;
+    }
+    if (entry.kind === 'quit' && (m = t.match(/^(\S+)\s+(quit)(?:\s+(\(.*\)))?$/))) {
+      appendParts([['ev-nick', m[1]], ['ev-verb', ` ${m[2]}`], m[3] ? ['ev-reason', ` ${m[3]}`] : []]);
+      return;
+    }
+    if (entry.kind === 'nick' && (m = t.match(/^(\S+)\s+is now known as\s+(\S+)$/))) {
+      appendParts([['ev-nick', m[1]], ['ev-verb', ' is now known as '], ['ev-nick', m[2]]]);
+      return;
+    }
+    if (entry.kind === 'kick' && (m = t.match(/^(\S+)\s+(kicked)\s+(\S+)(?:\s+(\(.*\)))?$/))) {
+      appendParts([['ev-nick', m[1]], ['ev-verb', ` ${m[2]} `], ['ev-nick', m[3]], m[4] ? ['ev-reason', ` ${m[4]}`] : []]);
+      return;
+    }
+    if (entry.kind === 'mode' && entry.sender && t.startsWith(`${entry.sender} `)) {
+      appendParts([['ev-nick', entry.sender], ['ev-verb', t.slice(entry.sender.length)]]);
+      return;
+    }
+    renderSpans(container, entry);
+  };
+
   const buildMessageRow = (entry, prev) => {
-    const isEvent = ['system', 'join', 'part', 'quit', 'kick', 'nick', 'topic', 'mode', 'error'].includes(entry.kind);
-    const compact = !!(state.config.ui && state.config.ui.compactMode);
+    const meta = EVENT_META[entry.kind] || null;
+    const isEvent = !!meta;
+    const isStatusBuf = state.activeTarget === '*status';
+    const columns = !isStatusBuf && activeLayout() === 'columns';
+    const prevIsEvent = !!(prev && EVENT_META[prev.kind]);
     const grouped =
-      !compact &&
       !isEvent &&
+      !isStatusBuf &&
       prev &&
-      prev.kind === entry.kind &&
+      !prevIsEvent &&
+      prev.kind === 'message' &&
       entry.kind === 'message' &&
       prev.sender === entry.sender &&
       Math.abs(entry.ts - prev.ts) < 300000;
 
-    const row = el(
-      'div',
-      `msg-row${grouped ? ' grouped' : ''}${entry.highlight ? ' highlight' : ''}${entry.self ? ' self' : ''}${isEvent ? ' event-row' : ''}${entry.kind === 'error' ? ' error-row' : ''}`
-    );
+    const rowCls = [
+      'msg-row',
+      grouped ? 'grouped' : '',
+      entry.highlight ? 'highlight' : '',
+      entry.self ? 'self' : '',
+      isEvent ? `event-row ${meta.cls}` : 'chat-row',
+      entry.kind === 'error' ? 'error-row' : '',
+      entry.kind === 'action' ? 'action-row' : '',
+      entry.kind === 'notice' ? 'notice-row' : '',
+      !isEvent && prevIsEvent ? 'after-event' : '',
+      isEvent && prev && !prevIsEvent ? 'event-start' : '',
+    ].filter(Boolean).join(' ');
 
+    const row = el('div', rowCls);
     row.appendChild(el('span', 'msg-ts', formatTime(entry.ts)));
 
-    if (compact) {
-      const head = el('div', 'msg-head');
+    const nickColor = NICK_COLORS[(entry.color || 0) % NICK_COLORS.length];
+
+    if (isStatusBuf) {
+      const gutter = el('div', 'msg-status-gutter');
+      gutter.appendChild(el('span', `ev-glyph ${meta ? meta.cls : 'ev-system'}`, meta ? meta.glyph : '\u00b7'));
+      row.appendChild(gutter);
+
+      const bodyWrap = el('div', 'msg-body-wrap');
+      const textEl = el('div', `msg-text${entry.kind === 'notice' ? ' msg-notice' : ''}`);
       if (!isEvent && entry.sender) {
-        if (entry.prefix) head.appendChild(el('span', 'msg-prefix', entry.prefix));
-        const nick = el('span', 'msg-nick', entry.kind === 'action' ? `* ${entry.sender}` : entry.sender);
-        nick.style.color = NICK_COLORS[entry.color % NICK_COLORS.length];
-        nick.onclick = () => insertMention(entry.sender);
-        head.appendChild(nick);
-      } else {
-        head.appendChild(el('span', 'muted mono small', entry.kind === 'error' ? '!' : '\u2022'));
+        const s = el('span', 'msg-nick', `${entry.sender}: `);
+        s.style.color = nickColor;
+        textEl.appendChild(s);
+      }
+      renderSpans(textEl, entry);
+      bodyWrap.appendChild(textEl);
+      row.appendChild(bodyWrap);
+    } else if (columns) {
+      const head = el('div', 'msg-head');
+      if (isEvent) {
+        const g = el('span', `ev-glyph ${meta.cls}`, meta.glyph);
+        g.title = meta.label;
+        head.appendChild(g);
+      } else if (!grouped) {
+        if (entry.kind === 'action') {
+          const star = el('span', 'msg-action-star', '*');
+          star.style.color = nickColor;
+          head.appendChild(star);
+        } else if (entry.sender) {
+          if (entry.kind === 'notice') head.appendChild(el('span', 'msg-notice-tag', 'N'));
+          if (entry.prefix) head.appendChild(el('span', `msg-prefix ${prefixClass(entry.prefix)}`, entry.prefix));
+          const nick = el('span', 'msg-nick', entry.sender);
+          nick.title = entry.sender;
+          nick.style.color = nickColor;
+          nick.onclick = () => insertMention(entry.sender);
+          head.appendChild(nick);
+        } else if (entry.kind === 'notice') {
+          head.appendChild(el('span', 'msg-notice-tag', 'NOTICE'));
+        }
       }
       row.appendChild(head);
-    }
 
-    const bodyWrap = el('div', 'msg-body-wrap');
-    if (!compact && !grouped && !isEvent && entry.sender) {
-      const head = el('div', 'msg-head');
-      if (entry.prefix) head.appendChild(el('span', 'msg-prefix', entry.prefix));
-      const nick = el('span', 'msg-nick', entry.sender);
-      nick.style.color = NICK_COLORS[entry.color % NICK_COLORS.length];
-      nick.onclick = () => insertMention(entry.sender);
-      head.appendChild(nick);
-      if (entry.kind === 'notice') head.appendChild(el('span', 'pill mono', 'NOTICE'));
-      bodyWrap.appendChild(head);
-    }
+      const bodyWrap = el('div', 'msg-body-wrap');
+      const textEl = el(
+        'div',
+        `msg-text${entry.kind === 'action' ? ' msg-action' : ''}${entry.kind === 'notice' ? ' msg-notice' : ''}`
+      );
+      if (entry.kind === 'action' && entry.sender) {
+        const who = el('span', 'msg-nick', `${entry.sender} `);
+        who.style.color = nickColor;
+        who.onclick = () => insertMention(entry.sender);
+        textEl.appendChild(who);
+        renderSpans(textEl, entry);
+      } else if (isEvent) {
+        renderEventText(textEl, entry);
+      } else {
+        renderSpans(textEl, entry);
+      }
+      bodyWrap.appendChild(textEl);
+      row.appendChild(bodyWrap);
+    } else {
+      const bodyWrap = el('div', 'msg-body-wrap');
+      if (!grouped && !isEvent && entry.sender && entry.kind !== 'action') {
+        const head = el('div', 'msg-head');
+        if (entry.prefix) head.appendChild(el('span', `msg-prefix ${prefixClass(entry.prefix)}`, entry.prefix));
+        const nick = el('span', 'msg-nick', entry.sender);
+        nick.style.color = nickColor;
+        nick.onclick = () => insertMention(entry.sender);
+        head.appendChild(nick);
+        if (entry.kind === 'notice') head.appendChild(el('span', 'msg-notice-tag', 'NOTICE'));
+        bodyWrap.appendChild(head);
+      }
 
-    const textEl = el(
-      'div',
-      `msg-text${entry.kind === 'action' ? ' msg-action' : ''}${entry.kind === 'notice' ? ' msg-notice' : ''}`
-    );
-    if (!compact && entry.kind === 'action') {
-      const star = el('span', 'msg-nick', `* ${entry.sender} `);
-      star.style.color = NICK_COLORS[entry.color % NICK_COLORS.length];
-      textEl.appendChild(star);
+      const textEl = el(
+        'div',
+        `msg-text${entry.kind === 'action' ? ' msg-action' : ''}${entry.kind === 'notice' ? ' msg-notice' : ''}${isEvent ? ' event-inline' : ''}`
+      );
+      if (isEvent) {
+        const g = el('span', `ev-glyph ${meta.cls}`, meta.glyph);
+        g.title = meta.label;
+        textEl.appendChild(g);
+        const evBody = el('span', 'ev-body');
+        renderEventText(evBody, entry);
+        textEl.appendChild(evBody);
+      } else {
+        if (entry.kind === 'action' && entry.sender) {
+          const star = el('span', 'msg-nick', `* ${entry.sender} `);
+          star.style.color = nickColor;
+          textEl.appendChild(star);
+        }
+        renderSpans(textEl, entry);
+      }
+      bodyWrap.appendChild(textEl);
+      row.appendChild(bodyWrap);
     }
-    renderSpans(textEl, entry);
-    bodyWrap.appendChild(textEl);
-    row.appendChild(bodyWrap);
 
     row.oncontextmenu = (e) => {
       e.preventDefault();
@@ -442,6 +588,7 @@
   };
 
   const renderFeed = () => {
+    applyFeedClasses();
     const feed = $('messageFeed');
     const list = state.messages.get(bufKey(state.activeNet, state.activeTarget)) || [];
     const frag = document.createDocumentFragment();
@@ -466,7 +613,13 @@
       list = [];
       state.messages.set(key, list);
     }
-    const prev = list.length ? list[list.length - 1] : null;
+    let prev = null;
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (!shouldHideEvent(list[i])) {
+        prev = list[i];
+        break;
+      }
+    }
     list.push(entry);
     if (list.length > 4000) list.shift();
 
@@ -966,18 +1119,38 @@
     applyThemeAttr(state.pendingTheme);
   };
 
+  const selectLayoutBtn = (layout, livePreview = false) => {
+    state.pendingLayout = layout === 'cozy' ? 'cozy' : 'columns';
+    document.querySelectorAll('.seg-btn[data-layout-pick]').forEach((b) => {
+      const on = b.dataset.layoutPick === state.pendingLayout;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    if (livePreview) {
+      state.previewLayout = state.pendingLayout;
+      renderFeed();
+    }
+  };
+
   const closeSettingsModal = (revert = true) => {
     $('settingsModal').classList.add('hidden');
-    if (revert) applyThemeAttr((state.config.ui && state.config.ui.theme) || 'carbon');
+    if (revert) {
+      applyThemeAttr((state.config.ui && state.config.ui.theme) || 'carbon');
+      if (state.previewLayout) {
+        state.previewLayout = '';
+        renderFeed();
+      }
+    }
   };
 
   const openSettingsModal = (tab = 'appearance') => {
     const ui = state.config.ui || {};
+    state.previewLayout = '';
     selectThemeCard(ui.theme || 'carbon');
+    selectLayoutBtn(ui.messageLayout === 'cozy' ? 'cozy' : 'columns', false);
     $('setFontFilter').value = '';
     populateFontPicker(ui.fontFamily || 'Geist Mono');
     $('setMonoUi').checked = !!ui.monoUi;
-    $('setCompact').checked = !!ui.compactMode;
     $('setTimestamps').checked = ui.showTimestamps !== false;
     $('setSeconds').checked = !!ui.timestampSeconds;
     $('setJoinPart').checked = ui.showJoinPart !== false;
@@ -1009,11 +1182,14 @@
   };
 
   const saveSettings = () => {
+    state.previewLayout = '';
+    const layout = state.pendingLayout === 'cozy' ? 'cozy' : 'columns';
     const ui = Object.assign({}, state.config.ui || {}, {
       theme: state.pendingTheme || 'carbon',
+      messageLayout: layout,
       fontFamily: $('setFontFamily').value || 'Geist Mono',
       monoUi: $('setMonoUi').checked,
-      compactMode: $('setCompact').checked,
+      compactMode: layout === 'columns',
       showTimestamps: $('setTimestamps').checked,
       timestampSeconds: $('setSeconds').checked,
       showJoinPart: $('setJoinPart').checked,
@@ -1414,6 +1590,9 @@
     };
     document.querySelectorAll('.theme-card').forEach((c) => {
       c.onclick = () => selectThemeCard(c.dataset.themePick);
+    });
+    document.querySelectorAll('.seg-btn[data-layout-pick]').forEach((b) => {
+      b.onclick = () => selectLayoutBtn(b.dataset.layoutPick, true);
     });
     document.querySelectorAll('.settings-tab').forEach((b) => {
       b.onclick = () => switchSettingsTab(b.dataset.tab);

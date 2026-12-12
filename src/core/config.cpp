@@ -156,6 +156,7 @@ json::Value Config::to_json() const {
                              .set("fontFamily", json::Value::string(ui.font_family))
                              .set("monoUi", json::Value::boolean(ui.mono_ui))
                              .set("theme", json::Value::string(ui.theme))
+                             .set("messageLayout", json::Value::string(ui.message_layout))
                              .set("fallbackEncoding", json::Value::string(ui.fallback_encoding))
                              .set("fontSize", json::Value::integer(ui.font_size))
                              .set("sidebarWidth", json::Value::integer(ui.sidebar_width))
@@ -199,6 +200,9 @@ Result<Config> Config::from_json(const json::Value& v) {
         if (auto s = u->string_of("fontFamily"); s && !s->empty()) cfg.ui.font_family = *s;
         if (auto b = u->bool_of("monoUi")) cfg.ui.mono_ui = *b;
         if (auto s = u->string_of("theme"); s && !s->empty()) cfg.ui.theme = *s;
+        if (auto s = u->string_of("messageLayout"); s && (*s == "columns" || *s == "cozy")) {
+            cfg.ui.message_layout = *s;
+        }
         if (auto s = u->string_of("fallbackEncoding"); s && !s->empty()) {
             cfg.ui.fallback_encoding = *s;
         }

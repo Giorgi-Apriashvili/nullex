@@ -475,7 +475,7 @@ input:focus, select:focus { border-color: var(--mint); box-shadow: 0 0 0 2px var
 .message-feed {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 0 16px;
+  padding: 10px 0 18px;
   user-select: text;
   font-family: var(--font-mono);
   font-variant-ligatures: none;
@@ -484,45 +484,171 @@ input:focus, select:focus { border-color: var(--mint); box-shadow: 0 0 0 2px var
 }
 .msg-row {
   display: grid;
-  grid-template-columns: 62px 1fr;
-  gap: 10px;
-  padding: 3px 18px 3px 14px;
   border-left: 2px solid transparent;
   transition: background 80ms ease;
 }
-.msg-row:hover { background: rgba(255, 255, 255, 0.02); }
-.msg-row.grouped { padding-top: 1px; padding-bottom: 1px; }
-.msg-row.highlight { background: rgba(142, 250, 196, 0.07); border-left-color: var(--mint); }
-.msg-row.event-row { color: var(--fg-muted); font-size: calc(var(--msg-size) - 1px); padding-top: 2px; padding-bottom: 2px; }
-.msg-row.error-row { color: var(--rose); }
+.msg-row:hover { background: rgba(255, 255, 255, 0.025); }
+.msg-row.highlight { background: rgba(142, 250, 196, 0.08); border-left-color: var(--mint); }
+.msg-row.ev-topic { background: rgba(142, 250, 196, 0.04); }
+.msg-row.error-row { background: rgba(255, 107, 129, 0.06); border-left-color: var(--rose); }
 
 .msg-ts {
-  font: 11px/1.75 var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: calc(var(--msg-size) * 1.5);
   color: var(--fg-subtle);
+  opacity: 0.82;
   text-align: right;
   user-select: none;
   white-space: nowrap;
 }
 .msg-row.grouped .msg-ts { opacity: 0; }
-.msg-row.grouped:hover .msg-ts { opacity: 1; }
-.no-ts .msg-row { grid-template-columns: 1fr; padding-left: 18px; }
+.msg-row.grouped:hover .msg-ts { opacity: 0.85; }
 .no-ts .msg-ts { display: none; }
 
 .msg-body-wrap { min-width: 0; word-break: break-word; overflow-wrap: anywhere; }
-.msg-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 1px; }
+.msg-head { display: flex; align-items: baseline; gap: 1px; min-width: 0; }
 .msg-nick { font-weight: 600; cursor: pointer; }
 .msg-nick:hover { text-decoration: underline; }
-.msg-prefix { font-family: var(--font-mono); font-size: 11px; color: var(--mint); margin-right: 1px; }
+.msg-prefix { font-family: var(--font-mono); font-size: 0.88em; font-weight: 700; flex-shrink: 0; }
+.msg-prefix.pfx-op { color: var(--mint); }
+.msg-prefix.pfx-halfop { color: var(--cyan); }
+.msg-prefix.pfx-voice { color: rgba(142, 250, 196, 0.65); }
+.msg-action-star { font-weight: 700; opacity: 0.85; }
+.msg-notice-tag {
+  font: 700 9.5px/1 var(--font-mono);
+  padding: 2px 4px;
+  margin-right: 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(244, 196, 104, 0.35);
+  background: rgba(244, 196, 104, 0.12);
+  color: var(--amber);
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
 .msg-text { color: var(--fg-soft); line-height: 1.5; white-space: pre-wrap; }
 .msg-row.self .msg-text { color: var(--fg); }
 .msg-action { font-style: italic; color: var(--fg-soft); }
 .msg-notice { color: var(--amber); }
 
-/* Compact IRC density */
-.compact .msg-row { grid-template-columns: 62px 130px 1fr; gap: 10px; padding-top: 1.5px; padding-bottom: 1.5px; }
-.compact .msg-row.grouped .msg-ts { opacity: 1; }
-.compact .msg-head { justify-content: flex-end; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.compact.no-ts .msg-row { grid-template-columns: 130px 1fr; }
+/* Whisper layer for status / presence events */
+.msg-row.event-row .msg-ts { font-size: 10.5px; opacity: 0.58; line-height: calc((var(--msg-size) - 1.5px) * 1.45); }
+.msg-row.event-row:hover .msg-ts { opacity: 0.85; }
+.msg-row.event-row .msg-text {
+  color: var(--fg-subtle);
+  font-size: calc(var(--msg-size) - 1.5px);
+  line-height: 1.45;
+}
+.msg-row.ev-topic .msg-text { color: var(--fg-soft); font-size: calc(var(--msg-size) - 0.5px); }
+.msg-row.error-row .msg-text { color: var(--rose); font-size: calc(var(--msg-size) - 0.5px); }
+.ev-nick { color: var(--fg-muted); font-weight: 500; }
+.ev-verb { color: var(--fg-subtle); }
+.ev-reason { color: var(--fg-subtle); opacity: 0.72; font-style: italic; }
+.ev-glyph {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: calc((var(--msg-size) - 1.5px) * 1.45);
+  user-select: none;
+  flex-shrink: 0;
+}
+.ev-glyph.ev-join { color: rgba(142, 250, 196, 0.72); }
+.ev-glyph.ev-part { color: rgba(244, 196, 104, 0.65); }
+.ev-glyph.ev-quit { color: rgba(255, 107, 129, 0.7); }
+.ev-glyph.ev-kick { color: var(--rose); }
+.ev-glyph.ev-nick { color: rgba(103, 217, 247, 0.74); }
+.ev-glyph.ev-mode { color: rgba(244, 196, 104, 0.72); }
+.ev-glyph.ev-topic { color: var(--mint); }
+.ev-glyph.ev-error { color: var(--rose); }
+.ev-glyph.ev-system { color: var(--fg-subtle); opacity: 0.75; }
+
+/* Architectural IRC Columns layout (default) */
+.layout-columns:not(.status-feed) .msg-row {
+  grid-template-columns: 46px 146px 1fr;
+  gap: 0;
+  padding: 0 18px 0 12px;
+}
+.layout-columns.with-sec:not(.status-feed) .msg-row { grid-template-columns: 64px 146px 1fr; }
+.layout-columns.no-ts:not(.status-feed) .msg-row { grid-template-columns: 146px 1fr; }
+.layout-columns:not(.status-feed) .msg-row > * { padding-top: 2px; padding-bottom: 2px; }
+.layout-columns:not(.status-feed) .msg-row.chat-row:not(.grouped) > * { padding-top: 6px; padding-bottom: 2px; }
+.layout-columns:not(.status-feed) .msg-row.chat-row:first-child > * { padding-top: 2px; }
+.layout-columns:not(.status-feed) .msg-row.chat-row.grouped > * { padding-top: 1px; padding-bottom: 2px; }
+.layout-columns:not(.status-feed) .msg-row.event-start > * { padding-top: 6px; }
+.layout-columns:not(.status-feed) .msg-row.after-event > * { padding-top: 7px; }
+.layout-columns:not(.status-feed) .msg-ts { padding-right: 10px; }
+.layout-columns:not(.status-feed) .msg-head {
+  justify-content: flex-end;
+  padding-right: 11px;
+  line-height: 1.5;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.layout-columns:not(.status-feed) .msg-head .msg-nick {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.layout-columns:not(.status-feed) .msg-body-wrap {
+  border-left: 1px solid var(--border);
+  padding-left: 12px;
+  transition: border-color 80ms ease;
+}
+.layout-columns:not(.status-feed) .msg-row:hover .msg-body-wrap { border-left-color: var(--border-strong); }
+.layout-columns:not(.status-feed) .msg-row.self .msg-body-wrap { border-left-color: rgba(142, 250, 196, 0.34); }
+.layout-columns:not(.status-feed) .msg-row.highlight .msg-body-wrap { border-left-color: rgba(142, 250, 196, 0.58); }
+.layout-columns:not(.status-feed) .msg-row.ev-topic .msg-body-wrap { border-left-color: rgba(142, 250, 196, 0.5); }
+.layout-columns:not(.status-feed) .msg-row.error-row .msg-body-wrap { border-left-color: rgba(255, 107, 129, 0.55); }
+.layout-columns:not(.status-feed) .msg-row.notice-row .msg-body-wrap { border-left-color: rgba(244, 196, 104, 0.45); }
+
+/* Upgraded Cozy Stacked layout */
+.layout-cozy:not(.status-feed) .msg-row {
+  grid-template-columns: 46px 1fr;
+  gap: 10px;
+  padding: 2px 18px 2px 12px;
+}
+.layout-cozy.with-sec:not(.status-feed) .msg-row { grid-template-columns: 64px 1fr; }
+.layout-cozy.no-ts:not(.status-feed) .msg-row { grid-template-columns: 1fr; padding-left: 18px; }
+.layout-cozy:not(.status-feed) .msg-row.chat-row:not(.grouped) { margin-top: 8px; padding-bottom: 0; }
+.layout-cozy:not(.status-feed) .msg-row.chat-row:first-child { margin-top: 0; }
+.layout-cozy:not(.status-feed) .msg-row.chat-row.grouped { padding-top: 0; padding-bottom: 0; }
+.layout-cozy:not(.status-feed) .msg-row.event-start { margin-top: 6px; }
+.layout-cozy:not(.status-feed) .msg-row.after-event { margin-top: 8px; }
+.layout-cozy:not(.status-feed) .msg-head {
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  letter-spacing: -0.01em;
+  margin-bottom: 2px;
+}
+.layout-cozy:not(.status-feed) .msg-row.chat-row .msg-text {
+  border-left: 2px solid var(--border);
+  padding: 1.5px 0 1.5px 10px;
+  margin-left: 1px;
+}
+.layout-cozy:not(.status-feed) .msg-row.chat-row.self .msg-text { border-left-color: rgba(142, 250, 196, 0.34); }
+.layout-cozy:not(.status-feed) .msg-row.chat-row.action-row .msg-text { border-left-color: transparent; padding-left: 0; }
+.layout-cozy:not(.status-feed) .msg-row.event-row .event-inline {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding-left: 2px;
+}
+.layout-cozy:not(.status-feed) .ev-body { min-width: 0; }
+
+/* Compact *status buffer layout (preserves full width for MOTD / ASCII art) */
+.status-feed .msg-row {
+  grid-template-columns: 46px 18px 1fr;
+  gap: 8px;
+  padding: 1.5px 18px 1.5px 12px;
+}
+.status-feed.with-sec .msg-row { grid-template-columns: 64px 18px 1fr; }
+.status-feed.no-ts .msg-row { grid-template-columns: 18px 1fr; }
+.status-feed .msg-status-gutter { text-align: center; }
+.status-feed .msg-row.ev-system .msg-text { color: var(--fg-soft); font-size: var(--msg-size); line-height: 1.48; }
+.status-feed .msg-row.ev-system .msg-ts { font-size: 11px; line-height: calc(var(--msg-size) * 1.48); opacity: 0.72; }
+.status-feed .msg-row.ev-system .ev-glyph { line-height: calc(var(--msg-size) * 1.48); }
 
 .msg-link { color: var(--mint); text-decoration: none; border-bottom: 1px solid rgba(142, 250, 196, 0.25); }
 .msg-link:hover { border-bottom-color: var(--mint); }
@@ -756,6 +882,30 @@ input:focus, select:focus { border-color: var(--mint); box-shadow: 0 0 0 2px var
 .toggle-row strong { display: block; font-size: 13px; color: var(--fg); font-weight: 500; }
 .toggle-row p { margin: 2px 0 0; font-size: 11.5px; color: var(--fg-muted); }
 .toggle-row input { width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--mint); }
+.layout-row { cursor: default; }
+.seg-control {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-void);
+  gap: 2px;
+  flex-shrink: 0;
+}
+.seg-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.seg-btn:hover { color: var(--fg); }
+.seg-btn.active { background: var(--bg-active); color: var(--mint); }
 
 .theme-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .theme-card {
