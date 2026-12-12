@@ -40,6 +40,7 @@ Name: "autostart"; Description: "Start Nullex when &Windows starts"; GroupDescri
 Source: "@NULLEX_STAGE_DIR_NATIVE@\nullex.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "@NULLEX_STAGE_DIR_NATIVE@\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "@NULLEX_STAGE_DIR_NATIVE@\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "@NULLEX_STAGE_DIR_NATIVE@\licenses\geist-mono.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\Nullex"; Filename: "{app}\bin\nullex.exe"; WorkingDir: "{app}"; Comment: "Nullex — Zero noise. Pure relay."

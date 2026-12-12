@@ -18,6 +18,8 @@ constexpr Entry entries[] = {
     {L"/app.css", L"UI_APP_CSS", L"text/css; charset=utf-8"},
     {L"/app.js", L"UI_APP_JS", L"text/javascript; charset=utf-8"},
     {L"/logo.svg", L"UI_LOGO_SVG", L"image/svg+xml"},
+    {L"/fonts/GeistMono.woff2", L"UI_FONT_GEIST_MONO", L"font/woff2"},
+    {L"/fonts/GeistMono-Italic.woff2", L"UI_FONT_GEIST_MONO_ITALIC", L"font/woff2"},
 };
 
 std::optional<std::string_view> load_rcdata(const wchar_t* name) {
@@ -44,5 +46,9 @@ std::optional<EmbeddedFile> find_embedded(std::wstring_view path) {
 }
 
 std::optional<std::string_view> embedded_license() { return load_rcdata(L"NULLEX_LICENSE"); }
+
+std::optional<std::string_view> embedded_font_license() {
+    return load_rcdata(L"LICENCE_GEIST_MONO");
+}
 
 } // namespace nullex::gui

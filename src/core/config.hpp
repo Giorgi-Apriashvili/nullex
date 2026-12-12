@@ -48,6 +48,8 @@ struct UiConfig {
     bool notify_dm = true;
     bool logging_enabled = true;
     bool auto_check_updates = true;
+    std::string font_family = "Geist Mono";
+    bool mono_ui = false;
     int font_size = 13;
     int sidebar_width = 248;
     int members_width = 224;

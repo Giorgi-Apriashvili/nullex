@@ -32,6 +32,7 @@ add_library(nullex_core STATIC
     src/core/crypto.cpp
     src/core/secrets.cpp
     src/core/config.cpp
+    src/core/fonts.cpp
     src/net/tls_session.cpp
     src/net/iocp_transport.cpp
     src/irc/message.cpp
@@ -50,6 +51,7 @@ target_compile_definitions(nullex_core PUBLIC
 target_link_libraries(nullex_core PUBLIC
     $<$<PLATFORM_ID:Windows>:bcrypt>
     $<$<PLATFORM_ID:Windows>:crypt32>
+    $<$<PLATFORM_ID:Windows>:dwrite>
     $<$<PLATFORM_ID:Windows>:secur32>
     $<$<PLATFORM_ID:Windows>:winhttp>
     $<$<PLATFORM_ID:Windows>:ws2_32>
@@ -88,7 +90,10 @@ if(WIN32)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/ui/index.html"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/ui/app.css"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/ui/app.js"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/ui/logo.svg")
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/ui/logo.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/ui/fonts/GeistMono.woff2"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/ui/fonts/GeistMono-Italic.woff2"
+        "${CMAKE_CURRENT_SOURCE_DIR}/licenses/geist-mono.txt")
 
     add_executable(nullex WIN32
         src/gui/main.cpp
@@ -101,6 +106,7 @@ if(WIN32)
 
     install(TARGETS nullex RUNTIME DESTINATION bin)
     install(FILES LICENSE README.md DESTINATION .)
+    install(FILES licenses/geist-mono.txt DESTINATION licenses)
 
     set(NULLEX_STAGE_DIR "${CMAKE_BINARY_DIR}/stage")
     set(NULLEX_DIST_DIR "${CMAKE_BINARY_DIR}/dist")
@@ -120,22 +126,29 @@ if(WIN32)
     set(NULLEX_STAGED
         "${NULLEX_STAGE_DIR}/nullex.exe"
         "${NULLEX_STAGE_DIR}/README.md"
-        "${NULLEX_STAGE_DIR}/LICENSE")
+        "${NULLEX_STAGE_DIR}/LICENSE"
+        "${NULLEX_STAGE_DIR}/licenses/geist-mono.txt")
 
     add_custom_command(OUTPUT ${NULLEX_STAGED}
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${NULLEX_STAGE_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${NULLEX_STAGE_DIR}/licenses"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${NULLEX_DIST_DIR}"
         COMMAND ${CMAKE_COMMAND} -E copy
             "$<TARGET_FILE:nullex>"
             "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
             "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
             "${NULLEX_STAGE_DIR}"
-        DEPENDS nullex "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+        COMMAND ${CMAKE_COMMAND} -E copy
+            "${CMAKE_CURRENT_SOURCE_DIR}/licenses/geist-mono.txt"
+            "${NULLEX_STAGE_DIR}/licenses"
+        DEPENDS nullex "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+                "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+                "${CMAKE_CURRENT_SOURCE_DIR}/licenses/geist-mono.txt"
         COMMENT "Staging Nullex release files"
         VERBATIM)
 
     add_custom_command(OUTPUT "${NULLEX_ZIP}"
-        COMMAND ${CMAKE_COMMAND} -E tar cf "${NULLEX_ZIP}" --format=zip -- nullex.exe README.md LICENSE
+        COMMAND ${CMAKE_COMMAND} -E tar cf "${NULLEX_ZIP}" --format=zip --
+            nullex.exe README.md LICENSE licenses/geist-mono.txt
         WORKING_DIRECTORY "${NULLEX_STAGE_DIR}"
         DEPENDS ${NULLEX_STAGED}
         COMMENT "Packing ${NULLEX_ZIP}"

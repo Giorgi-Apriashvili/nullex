@@ -12,5 +12,6 @@ struct EmbeddedFile {
 
 [[nodiscard]] std::optional<EmbeddedFile> find_embedded(std::wstring_view path);
 [[nodiscard]] std::optional<std::string_view> embedded_license();
+[[nodiscard]] std::optional<std::string_view> embedded_font_license();
 
 } // namespace nullex::gui

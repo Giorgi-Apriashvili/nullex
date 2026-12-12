@@ -153,6 +153,8 @@ json::Value Config::to_json() const {
                              .set("notifyDm", json::Value::boolean(ui.notify_dm))
                              .set("loggingEnabled", json::Value::boolean(ui.logging_enabled))
                              .set("autoCheckUpdates", json::Value::boolean(ui.auto_check_updates))
+                             .set("fontFamily", json::Value::string(ui.font_family))
+                             .set("monoUi", json::Value::boolean(ui.mono_ui))
                              .set("fontSize", json::Value::integer(ui.font_size))
                              .set("sidebarWidth", json::Value::integer(ui.sidebar_width))
                              .set("membersWidth", json::Value::integer(ui.members_width))
@@ -192,6 +194,8 @@ Result<Config> Config::from_json(const json::Value& v) {
         if (auto b = u->bool_of("notifyDm")) cfg.ui.notify_dm = *b;
         if (auto b = u->bool_of("loggingEnabled")) cfg.ui.logging_enabled = *b;
         if (auto b = u->bool_of("autoCheckUpdates")) cfg.ui.auto_check_updates = *b;
+        if (auto s = u->string_of("fontFamily"); s && !s->empty()) cfg.ui.font_family = *s;
+        if (auto b = u->bool_of("monoUi")) cfg.ui.mono_ui = *b;
         if (auto n = u->int_of("fontSize")) cfg.ui.font_size = std::clamp<int>(static_cast<int>(*n), 10, 22);
         if (auto n = u->int_of("sidebarWidth")) {
             cfg.ui.sidebar_width = std::clamp<int>(static_cast<int>(*n), 180, 420);

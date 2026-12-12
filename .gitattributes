@@ -8,3 +8,4 @@
 *.rc.in text eol=crlf
 *.ico binary
 *.png binary
+*.woff2 binary

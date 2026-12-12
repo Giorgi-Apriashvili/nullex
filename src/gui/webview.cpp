@@ -30,6 +30,7 @@ const wchar_t* mime_for_path(std::wstring_view path) {
     if (path.ends_with(L".css")) return L"text/css; charset=utf-8";
     if (path.ends_with(L".js")) return L"text/javascript; charset=utf-8";
     if (path.ends_with(L".svg")) return L"image/svg+xml";
+    if (path.ends_with(L".woff2")) return L"font/woff2";
     return L"application/octet-stream";
 }
 

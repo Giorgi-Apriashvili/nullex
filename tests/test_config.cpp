@@ -1,7 +1,9 @@
 #include <doctest/doctest.h>
 
 #include "core/config.hpp"
+#include "core/fonts.hpp"
 
+#include <algorithm>
 #include <filesystem>
 
 using namespace nullex::core;
@@ -19,6 +21,8 @@ TEST_CASE("Config defaults, presets, and atomic save/load round-trip") {
     CHECK(cfg->networks[0].host == "irc.libera.chat");
     CHECK(cfg->networks[0].port == 6697);
     CHECK(cfg->networks[0].tls == true);
+    CHECK(cfg->ui.font_family == "Geist Mono");
+    CHECK(cfg->ui.mono_ui == false);
 
     // Modify and persist.
     cfg->networks[0].nick = "giorgi";
@@ -26,6 +30,8 @@ TEST_CASE("Config defaults, presets, and atomic save/load round-trip") {
     cfg->networks[0].sasl_username = "giorgi";
     cfg->networks[0].auto_join = {"#cpp", "#nullex"};
     cfg->ui.compact_mode = true;
+    cfg->ui.font_family = "Cascadia Mono";
+    cfg->ui.mono_ui = true;
     cfg->ui.font_size = 14;
     cfg->ui.highlight_words = {"nullex", "release"};
     REQUIRE(cfg->save(file).has_value());
@@ -40,8 +46,21 @@ TEST_CASE("Config defaults, presets, and atomic save/load round-trip") {
     REQUIRE(net->auto_join.size() == 2);
     CHECK(net->auto_join[1] == "#nullex");
     CHECK(loaded->ui.compact_mode == true);
+    CHECK(loaded->ui.font_family == "Cascadia Mono");
+    CHECK(loaded->ui.mono_ui == true);
     CHECK(loaded->ui.font_size == 14);
     REQUIRE(loaded->ui.highlight_words.size() == 2);
 
     std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("DirectWrite enumerates bundled Geist Mono and installed monospace fonts") {
+    const auto fonts = enumerate_system_fonts();
+    REQUIRE(!fonts.empty());
+    CHECK(fonts.front().name == "Geist Mono");
+    CHECK(fonts.front().bundled);
+    CHECK(fonts.front().monospace);
+    const bool has_consolas = std::ranges::any_of(
+        fonts, [](const FontEntry& f) { return iequals_ascii(f.name, "Consolas") && f.monospace; });
+    CHECK(has_consolas);
 }
