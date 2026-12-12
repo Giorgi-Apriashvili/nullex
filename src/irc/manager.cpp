@@ -1,0 +1,410 @@
+#include "irc/manager.hpp"
+
+#include "core/util.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+
+namespace nullex::irc {
+
+IrcManager::IrcManager(ManagerOptions options)
+    : options_(std::move(options)),
+      pool_(options_.worker_threads),
+      transport_(pool_, options_.io_threads),
+      logs_(pool_, options_.logs_dir),
+      secrets_(options_.secrets_path) {}
+
+IrcManager::~IrcManager() { stop(); }
+
+void IrcManager::set_callbacks(WakeUiFn wake_ui, NotifyFn on_notify) {
+    std::scoped_lock lock(cb_mutex_);
+    wake_ui_ = std::move(wake_ui);
+    on_notify_ = std::move(on_notify);
+}
+
+void IrcManager::push_ui_event(core::json::Value ev) {
+    ui_queue_.push(std::move(ev));
+    WakeUiFn wake;
+    {
+        std::scoped_lock lock(cb_mutex_);
+        wake = wake_ui_;
+    }
+    if (wake) wake();
+}
+
+std::shared_ptr<IrcSession> IrcManager::make_session(const core::NetworkConfig& cfg) {
+    SessionCallbacks cbs;
+    cbs.emit_ui = [this](core::json::Value ev) { push_ui_event(std::move(ev)); };
+    cbs.on_notify = [this](NotificationEvent n) {
+        NotifyFn fn;
+        {
+            std::scoped_lock lock(cb_mutex_);
+            fn = on_notify_;
+        }
+        if (fn) fn(std::move(n));
+    };
+    cbs.get_highlights = [this]() {
+        std::scoped_lock lock(mutex_);
+        return config_.ui.highlight_words;
+    };
+    cbs.get_ignores = [this]() {
+        std::scoped_lock lock(mutex_);
+        return config_.ui.ignored_nicks;
+    };
+    cbs.update_ignore = [this](std::string nick, bool add) {
+        {
+            std::scoped_lock lock(mutex_);
+            auto& list = config_.ui.ignored_nicks;
+            std::erase_if(list, [&](const std::string& s) { return core::iequals_ascii(s, nick); });
+            if (add) list.push_back(std::move(nick));
+            (void)config_.save(options_.config_path);
+        }
+        push_ui_event(core::json::Value::object()
+                          .set("type", core::json::Value::string("configUpdated"))
+                          .set("config", config_copy().to_json()));
+    };
+    return std::make_shared<IrcSession>(cfg, transport_, logs_, secrets_, std::move(cbs));
+}
+
+core::Result<> IrcManager::start() {
+    std::vector<std::shared_ptr<IrcSession>> to_connect;
+    {
+        std::scoped_lock lock(mutex_);
+        if (started_) return {};
+
+        (void)secrets_.load();
+        auto loaded = core::Config::load(options_.config_path);
+        if (loaded) {
+            config_ = std::move(*loaded);
+        } else {
+            config_ = core::Config::defaults();
+        }
+        logs_.set_enabled(config_.ui.logging_enabled);
+
+        sessions_.clear();
+        network_order_.clear();
+        for (const auto& net : config_.networks) {
+            auto s = make_session(net);
+            if (net.auto_connect) to_connect.push_back(s);
+            network_order_.push_back(net.id);
+            sessions_.emplace(net.id, std::move(s));
+        }
+        started_ = true;
+    }
+
+    watchdog_ = std::jthread([this](std::stop_token st) { watchdog_loop(st); });
+
+    // Launch all auto-connect networks in parallel!
+    for (auto& s : to_connect) s->connect();
+    return {};
+}
+
+void IrcManager::stop() {
+    watchdog_.request_stop();
+    watchdog_cv_.notify_all();
+    watchdog_ = std::jthread{};
+
+    std::vector<std::shared_ptr<IrcSession>> all;
+    {
+        std::scoped_lock lock(mutex_);
+        if (!started_) return;
+        started_ = false;
+        for (const auto& [_, s] : sessions_) all.push_back(s);
+        sessions_.clear();
+        network_order_.clear();
+    }
+    for (auto& s : all) s->disconnect();
+    transport_.stop();
+    logs_.flush();
+    pool_.stop();
+}
+
+void IrcManager::watchdog_loop(std::stop_token st) {
+    while (!st.stop_requested()) {
+        {
+            std::unique_lock lock(watchdog_mu_);
+            watchdog_cv_.wait_for(lock, st, std::chrono::seconds(1), [] { return false; });
+        }
+        if (st.stop_requested()) return;
+        std::vector<std::shared_ptr<IrcSession>> snapshot;
+        {
+            std::scoped_lock lock(mutex_);
+            snapshot.reserve(sessions_.size());
+            for (const auto& [_, s] : sessions_) snapshot.push_back(s);
+        }
+        for (auto& s : snapshot) s->tick_1s();
+    }
+}
+
+std::shared_ptr<IrcSession> IrcManager::find_session(std::string_view net_id) const {
+    std::scoped_lock lock(mutex_);
+    const auto it = sessions_.find(net_id);
+    return it == sessions_.end() ? nullptr : it->second;
+}
+
+void IrcManager::connect_network(std::string_view net_id) {
+    if (auto s = find_session(net_id)) s->connect();
+}
+
+void IrcManager::disconnect_network(std::string_view net_id) {
+    if (auto s = find_session(net_id)) s->disconnect();
+}
+
+core::Result<> IrcManager::upsert_network(core::NetworkConfig net,
+                                          std::optional<std::string> sasl_password,
+                                          std::optional<std::string> server_password) {
+    if (net.host.empty()) return core::fail("Server host is required");
+    if (net.name.empty()) net.name = net.host;
+    if (net.id.empty()) {
+        std::string base = core::to_lower_ascii(net.name);
+        std::string slug;
+        for (char c : base) {
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) slug.push_back(c);
+            else if (!slug.empty() && slug.back() != '-') slug.push_back('-');
+        }
+        if (slug.empty()) slug = "net";
+        net.id = std::move(slug);
+    }
+
+    if (sasl_password.has_value()) {
+        secrets_.set(net.id + ":sasl", *sasl_password);
+        if (auto r = secrets_.save(); !r) return r;
+    }
+    if (server_password.has_value()) {
+        secrets_.set(net.id + ":server", *server_password);
+        if (auto r = secrets_.save(); !r) return r;
+    }
+
+    std::shared_ptr<IrcSession> existing;
+    core::Result<> saved;
+    {
+        std::scoped_lock lock(mutex_);
+        if (auto* cfg_net = config_.find_network(net.id)) {
+            *cfg_net = net;
+            if (auto it = sessions_.find(net.id); it != sessions_.end()) existing = it->second;
+        } else {
+            config_.networks.push_back(net);
+            auto s = make_session(net);
+            network_order_.push_back(net.id);
+            sessions_.emplace(net.id, std::move(s));
+        }
+        saved = config_.save(options_.config_path);
+    }
+    if (!saved) return saved;
+    if (existing) existing->update_config(net);
+
+    push_ui_event(full_state_json());
+    return {};
+}
+
+core::Result<> IrcManager::remove_network(std::string_view net_id) {
+    std::shared_ptr<IrcSession> removed;
+    core::Result<> saved;
+    {
+        std::scoped_lock lock(mutex_);
+        if (auto it = sessions_.find(net_id); it != sessions_.end()) {
+            removed = std::move(it->second);
+            sessions_.erase(it);
+        }
+        std::erase(network_order_, net_id);
+        std::erase_if(config_.networks, [&](const auto& n) { return n.id == net_id; });
+        saved = config_.save(options_.config_path);
+    }
+    if (removed) removed->disconnect();
+    secrets_.remove(std::string(net_id) + ":sasl");
+    secrets_.remove(std::string(net_id) + ":server");
+    (void)secrets_.save();
+    if (!saved) return saved;
+    push_ui_event(full_state_json());
+    return {};
+}
+
+void IrcManager::send_input(std::string_view net_id, std::string_view target,
+                            std::string_view text) {
+    if (auto s = find_session(net_id)) s->send_input(target, text);
+}
+
+void IrcManager::mark_read(std::string_view net_id, std::string_view target) {
+    if (auto s = find_session(net_id)) s->mark_read(target);
+}
+
+void IrcManager::open_query(std::string_view net_id, std::string_view nick) {
+    if (auto s = find_session(net_id)) s->open_query(nick);
+}
+
+void IrcManager::close_buffer(std::string_view net_id, std::string_view target) {
+    if (auto s = find_session(net_id)) s->close_buffer(target);
+}
+
+void IrcManager::clear_buffer(std::string_view net_id, std::string_view target) {
+    if (auto s = find_session(net_id)) s->clear_buffer(target);
+}
+
+core::Result<> IrcManager::update_ui_config(core::UiConfig ui) {
+    core::Result<> saved;
+    {
+        std::scoped_lock lock(mutex_);
+        config_.ui = std::move(ui);
+        logs_.set_enabled(config_.ui.logging_enabled);
+        saved = config_.save(options_.config_path);
+    }
+    if (!saved) return saved;
+    push_ui_event(core::json::Value::object()
+                      .set("type", core::json::Value::string("configUpdated"))
+                      .set("config", config_copy().to_json()));
+    return {};
+}
+
+core::Config IrcManager::config_copy() const {
+    std::scoped_lock lock(mutex_);
+    return config_;
+}
+
+bool IrcManager::has_secret(std::string_view key) const { return secrets_.has(key); }
+
+core::json::Value IrcManager::full_state_json() const {
+    using core::json::Value;
+    std::vector<std::shared_ptr<IrcSession>> ordered;
+    core::Config cfg;
+    {
+        std::scoped_lock lock(mutex_);
+        cfg = config_;
+        ordered.reserve(network_order_.size());
+        for (const auto& id : network_order_) {
+            if (auto it = sessions_.find(id); it != sessions_.end()) ordered.push_back(it->second);
+        }
+    }
+
+    Value nets = Value::array();
+    for (const auto& s : ordered) nets.push(s->snapshot_json());
+
+    Value presets = Value::array();
+    for (const auto& p : core::Config::built_in_presets()) {
+        presets.push(Value::object()
+                         .set("id", Value::string(p.id))
+                         .set("name", Value::string(p.name))
+                         .set("host", Value::string(p.host))
+                         .set("port", Value::integer(p.port))
+                         .set("tls", Value::boolean(p.tls)));
+    }
+
+    Value secret_flags = Value::object();
+    for (const auto& n : cfg.networks) {
+        secret_flags.set(n.id + ":sasl", Value::boolean(secrets_.has(n.id + ":sasl")));
+        secret_flags.set(n.id + ":server", Value::boolean(secrets_.has(n.id + ":server")));
+    }
+
+    return Value::object()
+        .set("type", Value::string("state"))
+        .set("version", Value::string(NULLEX_VERSION))
+        .set("networks", std::move(nets))
+        .set("config", cfg.to_json())
+        .set("presets", std::move(presets))
+        .set("hasSecrets", std::move(secret_flags));
+}
+
+core::json::Value IrcManager::buffer_messages_json(std::string_view net_id,
+                                                   std::string_view target) const {
+    if (auto s = find_session(net_id)) return s->buffer_messages_json(target);
+    return core::json::Value::object()
+        .set("type", core::json::Value::string("messages"))
+        .set("net", core::json::Value::string(std::string(net_id)))
+        .set("target", core::json::Value::string(std::string(target)))
+        .set("entries", core::json::Value::array());
+}
+
+core::json::Value IrcManager::buffer_members_json(std::string_view net_id,
+                                                  std::string_view target) const {
+    if (auto s = find_session(net_id)) return s->buffer_members_json(target);
+    return core::json::Value::object()
+        .set("type", core::json::Value::string("members"))
+        .set("net", core::json::Value::string(std::string(net_id)))
+        .set("target", core::json::Value::string(std::string(target)))
+        .set("members", core::json::Value::array());
+}
+
+std::future<std::vector<ChatEntry>> IrcManager::search_logs(SearchQuery query) const {
+    return logs_.search(std::move(query));
+}
+
+std::future<std::vector<ChatEntry>> IrcManager::load_recent_logs(std::string net_id,
+                                                                 std::string target,
+                                                                 std::size_t limit) const {
+    return logs_.load_recent(std::move(net_id), std::move(target), limit);
+}
+
+std::vector<core::json::Value> IrcManager::drain_ui_events(std::size_t max_items) {
+    return ui_queue_.drain(max_items);
+}
+
+void IrcManager::open_irc_uri(std::string_view uri) {
+    // Supports irc://host[:port]/[#]channel and ircs://host[:port]/[#]channel
+    bool tls = false;
+    if (uri.starts_with("ircs://")) {
+        tls = true;
+        uri.remove_prefix(7);
+    } else if (uri.starts_with("irc://")) {
+        uri.remove_prefix(6);
+    } else {
+        return;
+    }
+
+    const std::size_t slash = uri.find('/');
+    const std::string_view authority = slash == std::string_view::npos ? uri : uri.substr(0, slash);
+    std::string_view path = slash == std::string_view::npos ? std::string_view{} : uri.substr(slash + 1);
+    if (const std::size_t q = path.find('?'); q != std::string_view::npos) path = path.substr(0, q);
+    if (authority.empty()) return;
+
+    std::string host(authority);
+    std::uint16_t port = tls ? 6697 : 6667;
+    if (const std::size_t colon = authority.rfind(':'); colon != std::string_view::npos) {
+        int p = 0;
+        const auto pstr = authority.substr(colon + 1);
+        if (std::from_chars(pstr.data(), pstr.data() + pstr.size(), p).ec == std::errc{} &&
+            p >= 1 && p <= 65535) {
+            host = std::string(authority.substr(0, colon));
+            port = static_cast<std::uint16_t>(p);
+        }
+    }
+
+    std::string chan(path);
+    if (!chan.empty() && chan.front() != '#' && chan.front() != '&') chan.insert(chan.begin(), '#');
+
+    // Reuse an existing network with the same host if configured.
+    std::string matched_id;
+    {
+        std::scoped_lock lock(mutex_);
+        for (const auto& n : config_.networks) {
+            if (core::iequals_ascii(n.host, host)) {
+                matched_id = n.id;
+                break;
+            }
+        }
+    }
+    if (!matched_id.empty()) {
+        if (auto s = find_session(matched_id)) {
+            if (s->state() == ConnState::disconnected) s->connect();
+            if (!chan.empty()) s->send_input("*status", "/join " + chan);
+        }
+        return;
+    }
+
+    core::NetworkConfig net;
+    net.name = host;
+    net.host = host;
+    net.port = port;
+    net.tls = tls;
+    if (!chan.empty()) net.auto_join.push_back(chan);
+    if (upsert_network(net, std::nullopt, std::nullopt)) {
+        const auto cfg = config_copy();
+        for (const auto& n : cfg.networks) {
+            if (core::iequals_ascii(n.host, host)) {
+                connect_network(n.id);
+                break;
+            }
+        }
+    }
+}
+
+} // namespace nullex::irc
