@@ -32,7 +32,8 @@ add_library(nullex_core STATIC
     src/core/crypto.cpp
     src/core/secrets.cpp
     src/core/config.cpp
-    src/net/tls_session.cpp)
+    src/net/tls_session.cpp
+    src/net/iocp_transport.cpp)
 target_include_directories(nullex_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(nullex_core PUBLIC cxx_std_23)
 target_compile_definitions(nullex_core PUBLIC
@@ -42,6 +43,7 @@ target_link_libraries(nullex_core PUBLIC
     $<$<PLATFORM_ID:Windows>:bcrypt>
     $<$<PLATFORM_ID:Windows>:crypt32>
     $<$<PLATFORM_ID:Windows>:secur32>
+    $<$<PLATFORM_ID:Windows>:ws2_32>
     $<$<PLATFORM_ID:Windows>:shell32>
     $<$<PLATFORM_ID:Windows>:ole32>)
 
