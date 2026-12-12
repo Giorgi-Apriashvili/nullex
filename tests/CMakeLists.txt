@@ -16,7 +16,8 @@ add_executable(nullex_tests
     test_crypto_json.cpp
     test_config.cpp
     test_tls.cpp
-    test_net.cpp)
+    test_net.cpp
+    test_irc_message.cpp)
 
 target_link_libraries(nullex_tests PRIVATE nullex_core doctest::doctest)
 
