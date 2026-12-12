@@ -38,6 +38,7 @@
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "Geist Mono", "Cascadia Mono", Consolas, "Segoe UI Symbol", "Segoe UI Emoji", monospace;
   --msg-size: 13px;
+  --nick-col-w: 84px;
   --sidebar-w: 248px;
   --members-w: 224px;
   color-scheme: dark;
@@ -566,22 +567,22 @@ input:focus, select:focus { border-color: var(--mint); box-shadow: 0 0 0 2px var
 
 /* Architectural IRC Columns layout (default) */
 .layout-columns:not(.status-feed) .msg-row {
-  grid-template-columns: 46px 146px 1fr;
+  grid-template-columns: 42px var(--nick-col-w) 1fr;
   gap: 0;
-  padding: 0 18px 0 12px;
+  padding: 0 16px 0 8px;
 }
-.layout-columns.with-sec:not(.status-feed) .msg-row { grid-template-columns: 64px 146px 1fr; }
-.layout-columns.no-ts:not(.status-feed) .msg-row { grid-template-columns: 146px 1fr; }
+.layout-columns.with-sec:not(.status-feed) .msg-row { grid-template-columns: 62px var(--nick-col-w) 1fr; }
+.layout-columns.no-ts:not(.status-feed) .msg-row { grid-template-columns: var(--nick-col-w) 1fr; }
 .layout-columns:not(.status-feed) .msg-row > * { padding-top: 2px; padding-bottom: 2px; }
 .layout-columns:not(.status-feed) .msg-row.chat-row:not(.grouped) > * { padding-top: 6px; padding-bottom: 2px; }
 .layout-columns:not(.status-feed) .msg-row.chat-row:first-child > * { padding-top: 2px; }
 .layout-columns:not(.status-feed) .msg-row.chat-row.grouped > * { padding-top: 1px; padding-bottom: 2px; }
 .layout-columns:not(.status-feed) .msg-row.event-start > * { padding-top: 6px; }
 .layout-columns:not(.status-feed) .msg-row.after-event > * { padding-top: 7px; }
-.layout-columns:not(.status-feed) .msg-ts { padding-right: 10px; }
+.layout-columns:not(.status-feed) .msg-ts { padding-right: 8px; }
 .layout-columns:not(.status-feed) .msg-head {
   justify-content: flex-end;
-  padding-right: 11px;
+  padding-right: 9px;
   line-height: 1.5;
   overflow: hidden;
   white-space: nowrap;
@@ -593,7 +594,7 @@ input:focus, select:focus { border-color: var(--mint); box-shadow: 0 0 0 2px var
 }
 .layout-columns:not(.status-feed) .msg-body-wrap {
   border-left: 1px solid var(--border);
-  padding-left: 12px;
+  padding-left: 10px;
   transition: border-color 80ms ease;
 }
 .layout-columns:not(.status-feed) .msg-row:hover .msg-body-wrap { border-left-color: var(--border-strong); }

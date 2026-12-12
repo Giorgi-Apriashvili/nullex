@@ -113,6 +113,7 @@
     pendingTheme: 'carbon',
     pendingLayout: 'columns',
     previewLayout: '',
+    nickColChars: 4,
     complete: { open: false, items: [], idx: 0, start: 0, end: 0 },
     palette: { items: [], idx: 0 },
   };
@@ -152,6 +153,26 @@
 
   const activeLayout = () =>
     state.previewLayout || ((state.config.ui && state.config.ui.messageLayout) === 'cozy' ? 'cozy' : 'columns');
+
+  const stripIrcFormatting = (s) =>
+    (s || '')
+      .replace(/\x03(?:\d{1,2}(?:,\d{1,2})?)?/g, '')
+      .replace(/\x04[0-9a-fA-F]{6}(?:,[0-9a-fA-F]{6})?/g, '')
+      .replace(/[\x02\x0f\x11\x16\x1d\x1e\x1f]/g, '');
+
+  const entryNickChars = (entry) => {
+    if (!entry || !entry.sender) return 0;
+    if (entry.kind !== 'message' && entry.kind !== 'notice') return 0;
+    return (entry.prefix ? 1 : 0) + entry.sender.length + (entry.kind === 'notice' ? 2 : 0);
+  };
+
+  const applyNickColWidth = (chars) => {
+    const clamped = Math.max(4, Math.min(15, chars));
+    state.nickColChars = clamped;
+    const sz = (state.config.ui && state.config.ui.fontSize) || 13;
+    const px = Math.round(clamped * sz * 0.62 + 14);
+    $('messageFeed').style.setProperty('--nick-col-w', `${px}px`);
+  };
 
   const applyFeedClasses = () => {
     const ui = state.config.ui || {};
@@ -304,8 +325,9 @@
     } else {
       $('headerModes').classList.add('hidden');
     }
-    $('headerTopic').textContent = (buf && buf.topic) || '';
-    $('headerTopic').title = (buf && buf.topic) || '';
+    const cleanTopic = stripIrcFormatting(buf && buf.topic);
+    $('headerTopic').textContent = cleanTopic;
+    $('headerTopic').title = cleanTopic;
 
     $('connDot').className = `status-dot ${net.error ? 'error' : net.state}`;
     const lat = typeof net.latencyMs === 'number' && net.latencyMs >= 0 ? ` \u00b7 ${net.latencyMs}ms` : '';
@@ -591,6 +613,13 @@
     applyFeedClasses();
     const feed = $('messageFeed');
     const list = state.messages.get(bufKey(state.activeNet, state.activeTarget)) || [];
+    let maxChars = 4;
+    for (const entry of list) {
+      if (shouldHideEvent(entry)) continue;
+      const c = entryNickChars(entry);
+      if (c > maxChars) maxChars = c;
+    }
+    applyNickColWidth(maxChars);
     const frag = document.createDocumentFragment();
     let prev = null;
     for (const entry of list) {
@@ -627,6 +656,8 @@
       return;
     }
     if (shouldHideEvent(entry)) return;
+    const c = entryNickChars(entry);
+    if (c > state.nickColChars) applyNickColWidth(c);
     $('emptyHero').classList.add('hidden');
     const feed = $('messageFeed');
     feed.appendChild(buildMessageRow(entry, prev));
@@ -846,6 +877,7 @@
       { label: 'Open Settings', hint: 'Ctrl+,', run: () => openSettingsModal('appearance') },
       { label: 'Search Logs', hint: 'Ctrl+F', run: () => openSearchDrawer() },
       { label: 'Check for Updates', hint: 'GitHub Releases', run: () => post({ type: 'checkUpdate' }) },
+      { label: 'Quit Nullex', hint: 'Ctrl+Q', run: () => post({ type: 'quitApp' }) },
     ];
     for (const a of actions) {
       if (!q || a.label.toLowerCase().includes(q)) items.push(a);
@@ -1666,6 +1698,10 @@
       else if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettingsModal('appearance'); }
       else if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); openNetworkModal(null); }
       else if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); openServerListModal(); }
+      else if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === 'KeyQ' || e.key.toLowerCase() === 'q')) {
+        e.preventDefault();
+        post({ type: 'quitApp' });
+      }
       else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault();
         const flat = [];

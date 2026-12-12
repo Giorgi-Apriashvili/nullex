@@ -284,6 +284,14 @@ private:
         case WM_SETFOCUS:
             webview_.focus();
             return 0;
+        case WM_KEYDOWN:
+            if (wp == 'Q' && (GetKeyState(VK_CONTROL) & 0x8000) != 0 &&
+                (GetKeyState(VK_MENU) & 0x8000) == 0 && (GetKeyState(VK_SHIFT) & 0x8000) == 0) {
+                force_quit_ = true;
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            break;
         case WM_CLOSE: {
             const auto cfg = manager_->config_copy();
             save_window_placement();
@@ -384,7 +392,7 @@ private:
             AppendMenuW(menu, MF_STRING, tray_id_show, L"Open Nullex");
             AppendMenuW(menu, MF_STRING, tray_id_update, L"Check for updates");
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(menu, MF_STRING, tray_id_quit, L"Quit Nullex");
+            AppendMenuW(menu, MF_STRING, tray_id_quit, L"Quit Nullex\tCtrl+Q");
             POINT pt{};
             GetCursorPos(&pt);
             SetForegroundWindow(hwnd_);
@@ -494,6 +502,9 @@ private:
             check_updates_async(false);
         } else if (type == "installUpdate") {
             install_update_async();
+        } else if (type == "quitApp") {
+            force_quit_ = true;
+            if (hwnd_) PostMessageW(hwnd_, wm_quit_app, 0, 0);
         } else if (type == "openExternal") {
             const std::string url = doc->string_of("url").value_or("");
             if (url.starts_with("https://") || url.starts_with("http://")) {
