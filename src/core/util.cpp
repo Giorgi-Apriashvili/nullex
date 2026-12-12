@@ -35,6 +35,67 @@ std::string to_utf8(std::wstring_view wide) {
     return out;
 }
 
+bool is_valid_utf8(std::string_view s) {
+    std::size_t i = 0;
+    const std::size_t n = s.size();
+    while (i < n) {
+        const auto c0 = static_cast<unsigned char>(s[i]);
+        if (c0 < 0x80) {
+            ++i;
+            continue;
+        }
+        if (c0 >= 0xC2 && c0 <= 0xDF) {
+            if (i + 1 >= n) return false;
+            const auto c1 = static_cast<unsigned char>(s[i + 1]);
+            if ((c1 & 0xC0) != 0x80) return false;
+            i += 2;
+        } else if (c0 >= 0xE0 && c0 <= 0xEF) {
+            if (i + 2 >= n) return false;
+            const auto c1 = static_cast<unsigned char>(s[i + 1]);
+            const auto c2 = static_cast<unsigned char>(s[i + 2]);
+            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) return false;
+            if (c0 == 0xE0 && c1 < 0xA0) return false; // overlong
+            if (c0 == 0xED && c1 >= 0xA0) return false; // UTF-16 surrogate
+            i += 3;
+        } else if (c0 >= 0xF0 && c0 <= 0xF4) {
+            if (i + 3 >= n) return false;
+            const auto c1 = static_cast<unsigned char>(s[i + 1]);
+            const auto c2 = static_cast<unsigned char>(s[i + 2]);
+            const auto c3 = static_cast<unsigned char>(s[i + 3]);
+            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) return false;
+            if (c0 == 0xF0 && c1 < 0x90) return false; // overlong
+            if (c0 == 0xF4 && c1 > 0x8F) return false; // > U+10FFFF
+            i += 4;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::uint32_t codepage_from_name(std::string_view name) {
+    if (iequals_ascii(name, "cp437")) return 437;
+    if (iequals_ascii(name, "windows-1251") || iequals_ascii(name, "cp1251")) return 1251;
+    if (iequals_ascii(name, "windows-1250") || iequals_ascii(name, "cp1250")) return 1250;
+    if (iequals_ascii(name, "windows-1253") || iequals_ascii(name, "cp1253")) return 1253;
+    if (iequals_ascii(name, "windows-1254") || iequals_ascii(name, "cp1254")) return 1254;
+    if (iequals_ascii(name, "iso-8859-1") || iequals_ascii(name, "latin1")) return 28591;
+    if (iequals_ascii(name, "shift-jis") || iequals_ascii(name, "cp932")) return 932;
+    if (iequals_ascii(name, "utf-8") || iequals_ascii(name, "utf8")) return CP_UTF8;
+    return 1252; // Windows-1252 (superset of ISO-8859-1)
+}
+
+std::string decode_irc_encoding(std::string_view raw, std::uint32_t fallback_codepage) {
+    if (raw.empty() || is_valid_utf8(raw)) return std::string(raw);
+    const UINT cp = fallback_codepage == 0 ? 1252u : fallback_codepage;
+    const int needed = MultiByteToWideChar(cp, 0, raw.data(), static_cast<int>(raw.size()),
+                                           nullptr, 0);
+    if (needed <= 0) return std::string(raw);
+    std::wstring wide(static_cast<std::size_t>(needed), L'\0');
+    MultiByteToWideChar(cp, 0, raw.data(), static_cast<int>(raw.size()), wide.data(), needed);
+    return to_utf8(wide);
+}
+
 std::string_view trim(std::string_view s) {
     while (!s.empty() &&
            (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {

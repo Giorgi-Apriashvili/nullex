@@ -63,6 +63,7 @@ struct SessionCallbacks {
     std::function<std::vector<std::string>()> get_highlights;
     std::function<std::vector<std::string>()> get_ignores;
     std::function<void(std::string nick, bool add)> update_ignore;
+    std::function<std::uint32_t()> get_fallback_codepage;
 };
 
 // Single IRC network session with full IRCv3 cap negotiation, SASL, state tracking, and reconnect.

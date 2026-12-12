@@ -319,12 +319,15 @@ void IrcSession::on_transport_connected(std::uint64_t gen, std::optional<net::Tl
 void IrcSession::on_transport_data(std::uint64_t gen, std::span<const std::uint8_t> data) {
     std::vector<core::json::Value> events;
     std::vector<NotificationEvent> notifs;
+    const std::uint32_t fallback_cp =
+        callbacks_.get_fallback_codepage ? callbacks_.get_fallback_codepage() : 1252u;
     {
         std::scoped_lock lock(mutex_);
         if (gen != conn_gen_) return;
         last_rx_ms_ = core::now_epoch_ms();
         const auto lines = framer_.feed(data);
-        for (const auto& line : lines) {
+        for (const auto& raw_line : lines) {
+            const std::string line = core::decode_irc_encoding(raw_line, fallback_cp);
             if (auto msg = parse_line(line)) {
                 std::optional<NotificationEvent> n;
                 handle_message_locked(*msg, events, n);

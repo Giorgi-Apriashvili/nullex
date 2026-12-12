@@ -42,7 +42,23 @@ TEST_CASE("util string and base64 helpers") {
 
 TEST_CASE("util UTF-8 and ISO-8601 round-trip") {
     const std::string utf8 = "Nullex — გამარჯობა ⚡";
+    CHECK(is_valid_utf8(utf8));
     CHECK(to_utf8(to_wide(utf8)) == utf8);
+    CHECK(decode_irc_encoding(utf8, 1252) == utf8);
+
+    // Legacy IRC MOTD non-breaking spaces (0xA0) and Windows-1252 characters.
+    const std::string legacy_motd = "// \xA0 \xA0< MOO! >\xA0 caf\xE9 \x97 \x80//";
+    CHECK(!is_valid_utf8(legacy_motd));
+    const std::string decoded_1252 = decode_irc_encoding(legacy_motd, 1252);
+    CHECK(is_valid_utf8(decoded_1252));
+    CHECK(decoded_1252 == "// \xC2\xA0 \xC2\xA0< MOO! >\xC2\xA0 caf\xC3\xA9 \xE2\x80\x94 \xE2\x82\xAC//");
+
+    // CP437 DOS box-drawing fallback.
+    CHECK(decode_irc_encoding("\xDA\xC4\xBF", codepage_from_name("cp437")) == "┌─┐");
+
+    // Reject invalid overlong and surrogate UTF-8 sequences.
+    CHECK(!is_valid_utf8("\xC0\xAF"));
+    CHECK(!is_valid_utf8("\xED\xA0\x80"));
 
     const auto ts = parse_iso8601_utc("2026-12-12T17:26:23.456Z");
     REQUIRE(ts.has_value());

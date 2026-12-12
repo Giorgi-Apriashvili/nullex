@@ -64,6 +64,10 @@ std::shared_ptr<IrcSession> IrcManager::make_session(const core::NetworkConfig& 
                           .set("type", core::json::Value::string("configUpdated"))
                           .set("config", config_copy().to_json()));
     };
+    cbs.get_fallback_codepage = [this]() {
+        std::scoped_lock lock(mutex_);
+        return core::codepage_from_name(config_.ui.fallback_encoding);
+    };
     return std::make_shared<IrcSession>(cfg, transport_, logs_, secrets_, std::move(cbs));
 }
 

@@ -35,7 +35,7 @@
   --cyan: #67d9f7;
   --radius: 8px;
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-mono: "Geist Mono", "Cascadia Mono", Consolas, monospace;
+  --font-mono: "Geist Mono", "Cascadia Mono", Consolas, "Segoe UI Symbol", "Segoe UI Emoji", monospace;
   --msg-size: 13px;
   --sidebar-w: 248px;
   --members-w: 224px;

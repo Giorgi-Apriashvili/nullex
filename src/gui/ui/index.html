@@ -257,6 +257,19 @@
           </div>
           <div class="tab-pane hidden" data-pane="logging">
             <label class="toggle-row"><div><strong>Async local JSONL logging</strong><p>Write messages off-thread to %APPDATA%\Nullex\logs for parallel search.</p></div><input id="setLogging" type="checkbox"></label>
+            <label class="field">
+              <span>Fallback Encoding (Non-UTF-8 Servers)</span>
+              <select id="setFallbackEncoding">
+                <option value="windows-1252">Windows-1252 (Latin-1 / Classic IRC)</option>
+                <option value="cp437">CP437 (DOS / Box-Drawing ASCII Art)</option>
+                <option value="windows-1251">Windows-1251 (Cyrillic)</option>
+                <option value="windows-1250">Windows-1250 (Central European)</option>
+                <option value="windows-1253">Windows-1253 (Greek)</option>
+                <option value="windows-1254">Windows-1254 (Turkish)</option>
+                <option value="shift-jis">Shift-JIS (Japanese)</option>
+                <option value="utf-8">UTF-8 Strict (no legacy fallback)</option>
+              </select>
+            </label>
             <label class="field"><span>Ignored Nicks (comma-separated)</span><input id="setIgnores" placeholder="spam_bot"></label>
           </div>
           <div class="tab-pane hidden" data-pane="updates">

@@ -27,6 +27,10 @@ std::unexpected<std::string> failf(std::format_string<Args...> fmt, Args&&... ar
 
 [[nodiscard]] std::wstring to_wide(std::string_view utf8);
 [[nodiscard]] std::string to_utf8(std::wstring_view wide);
+[[nodiscard]] bool is_valid_utf8(std::string_view s);
+[[nodiscard]] std::uint32_t codepage_from_name(std::string_view name);
+[[nodiscard]] std::string decode_irc_encoding(std::string_view raw,
+                                              std::uint32_t fallback_codepage = 1252);
 
 [[nodiscard]] std::string_view trim(std::string_view s);
 [[nodiscard]] std::vector<std::string_view> split(std::string_view s, char delim);

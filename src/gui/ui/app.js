@@ -118,7 +118,7 @@
 
   const cssFontStack = (family) => {
     const clean = (family || 'Geist Mono').replace(/["\\;\r\n]/g, '').trim() || 'Geist Mono';
-    return `"${clean}", "Geist Mono", "Cascadia Mono", Consolas, monospace`;
+    return `"${clean}", "Geist Mono", "Cascadia Mono", Consolas, "Segoe UI Symbol", "Segoe UI Emoji", monospace`;
   };
 
   // --- Layout & Config Application ---
@@ -869,6 +869,7 @@
     $('setTray').checked = ui.minimizeToTray !== false;
     $('setHighlights').value = (ui.highlightWords || []).join(', ');
     $('setLogging').checked = ui.loggingEnabled !== false;
+    $('setFallbackEncoding').value = ui.fallbackEncoding || 'windows-1252';
     $('setIgnores').value = (ui.ignoredNicks || []).join(', ');
     $('setAutoUpdate').checked = ui.autoCheckUpdates !== false;
     $('aboutInstallMode').textContent = `Install mode: ${state.installMode} \u00b7 SHA-256 verified updates`;
@@ -900,6 +901,7 @@
       minimizeToTray: $('setTray').checked,
       highlightWords: $('setHighlights').value.split(',').map((s) => s.trim()).filter(Boolean),
       loggingEnabled: $('setLogging').checked,
+      fallbackEncoding: $('setFallbackEncoding').value || 'windows-1252',
       ignoredNicks: $('setIgnores').value.split(',').map((s) => s.trim()).filter(Boolean),
       autoCheckUpdates: $('setAutoUpdate').checked,
     });
