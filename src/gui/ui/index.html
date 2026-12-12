@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nullex</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <!-- Left Navigation Rail -->
+    <aside id="sidebar" class="sidebar">
+      <div class="brand-bar">
+        <div class="brand">
+          <img src="/logo.svg" alt="" class="brand-mark" width="22" height="22">
+          <span class="brand-word">nullex</span>
+          <span class="brand-cursor" aria-hidden="true"></span>
+        </div>
+        <div class="brand-actions">
+          <button id="btnAddNet" class="icon-btn" title="Add network (Ctrl+N)" aria-label="Add network">
+            <svg viewBox="0 0 16 16" width="15" height="15"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </button>
+          <button id="btnSettings" class="icon-btn" title="Settings (Ctrl+,)" aria-label="Settings">
+            <svg viewBox="0 0 16 16" width="15" height="15"><circle cx="8" cy="8" r="2.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <button id="btnPalette" class="jump-trigger" title="Command palette (Ctrl+K)">
+        <svg viewBox="0 0 16 16" width="13" height="13"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span>Jump to channel...</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+
+      <nav id="networkTree" class="network-tree" aria-label="Networks and channels"></nav>
+
+      <div class="sidebar-footer">
+        <button id="btnUpdatePill" class="update-pill hidden" title="Update available">
+          <span class="pulse-dot"></span>
+          <span id="updatePillText">Update available</span>
+        </button>
+        <div class="footer-meta">
+          <span id="footerVersion" class="mono muted">v0.1.0</span>
+          <span class="muted">Zero noise. Pure relay.</span>
+        </div>
+      </div>
+    </aside>
+
+    <div id="resizerLeft" class="resizer" aria-hidden="true"></div>
+
+    <!-- Main Chat Stage -->
+    <main class="stage">
+      <div id="updateBanner" class="update-banner hidden">
+        <div class="update-banner-left">
+          <span class="pulse-dot"></span>
+          <span id="updateBannerText">Nullex update ready</span>
+          <a id="updateNotesLink" class="link-mint" href="#">What's new</a>
+        </div>
+        <div class="update-banner-right">
+          <div id="updateProgressWrap" class="progress-wrap hidden">
+            <div id="updateProgressBar" class="progress-bar"></div>
+          </div>
+          <span id="updateProgressLabel" class="mono small muted hidden"></span>
+          <button id="btnInstallUpdate" class="btn btn-mint btn-sm">Update &amp; Restart</button>
+          <button id="btnDismissUpdate" class="icon-btn" title="Dismiss">&times;</button>
+        </div>
+      </div>
+
+      <header class="stage-header">
+        <div class="header-title-wrap">
+          <button id="btnToggleSidebar" class="icon-btn" title="Toggle sidebar (Ctrl+B)" aria-label="Toggle sidebar">
+            <svg viewBox="0 0 16 16" width="15" height="15"><rect x="2" y="3" width="12" height="10" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3v10" stroke="currentColor" stroke-width="1.4"/></svg>
+          </button>
+          <span id="headerSigil" class="sigil">#</span>
+          <h1 id="headerTitle" class="header-title">Nullex</h1>
+          <span id="headerModes" class="pill mono hidden"></span>
+          <span id="headerTopic" class="header-topic" title=""></span>
+        </div>
+
+        <div class="header-tools">
+          <button id="btnConnBadge" class="conn-badge" title="Connection status">
+            <span id="connDot" class="status-dot"></span>
+            <span id="connLabel" class="mono">Offline</span>
+          </button>
+          <button id="btnLoadHistory" class="icon-btn" title="Load older logs">
+            <svg viewBox="0 0 16 16" width="15" height="15"><path d="M3 8a5 5 0 1 0 1.4-3.5M3 2.8v2.7h2.7M8 5.2V8l2 1.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="btnSearch" class="icon-btn" title="Search logs (Ctrl+F)">
+            <svg viewBox="0 0 16 16" width="15" height="15"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          </button>
+          <button id="btnToggleMembers" class="icon-btn" title="Toggle members (Ctrl+M)">
+            <svg viewBox="0 0 16 16" width="15" height="15"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.2 13c.4-2 1.9-3.2 3.8-3.2s3.4 1.2 3.8 3.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="11.2" cy="6.2" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 10.2c1.4.2 2.6 1.1 3.1 2.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Parallel Log Search Bar -->
+      <section id="searchDrawer" class="search-drawer hidden">
+        <div class="search-bar">
+          <input id="searchInput" type="search" placeholder="Search logs in parallel across buffers...">
+          <select id="searchScope">
+            <option value="buffer">This buffer</option>
+            <option value="network">This network</option>
+            <option value="all">All logs</option>
+          </select>
+          <button id="btnCloseSearch" class="icon-btn" title="Close (Esc)">&times;</button>
+        </div>
+        <div id="searchResults" class="search-results"></div>
+      </section>
+
+      <!-- Message Feed -->
+      <div class="feed-wrap">
+        <div id="emptyHero" class="empty-hero hidden">
+          <img src="/logo.svg" alt="Nullex" width="52" height="52" class="hero-mark">
+          <div class="hero-brand">nullex<span class="brand-cursor"></span></div>
+          <p class="hero-tagline">A protocol. Not a platform.</p>
+          <p class="hero-sub">Zero telemetry. Native TLS 1.3. Pure IRC relay.</p>
+          <div class="hero-actions">
+            <button id="btnHeroConnect" class="btn btn-mint">Connect</button>
+            <button id="btnHeroAdd" class="btn btn-ghost">Add Network</button>
+          </div>
+        </div>
+        <div id="messageFeed" class="message-feed" role="log" aria-live="polite"></div>
+        <button id="btnJumpLatest" class="jump-latest hidden">New messages &darr;</button>
+      </div>
+
+      <!-- Composer -->
+      <footer class="composer-wrap">
+        <div id="completePopup" class="complete-popup hidden"></div>
+        <div class="composer">
+          <span id="composerNick" class="composer-nick mono">nullex</span>
+          <textarea id="composerInput" rows="1" placeholder="Message or /command..." spellcheck="true"></textarea>
+          <button id="btnSend" class="send-btn" title="Send (Enter)" aria-label="Send">
+            <svg viewBox="0 0 16 16" width="15" height="15"><path d="M2.5 8h10.5M8.8 3.8L13 8l-4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+        <div class="composer-hints">
+          <span id="composerHint" class="muted small">Tab to complete nicks or /commands &middot; Ctrl+K to jump</span>
+          <span id="composerTls" class="mono small muted"></span>
+        </div>
+      </footer>
+    </main>
+
+    <div id="resizerRight" class="resizer" aria-hidden="true"></div>
+
+    <!-- Right Members Rail -->
+    <aside id="membersPanel" class="members-panel">
+      <div class="members-head">
+        <span id="membersTitle" class="members-title">Members</span>
+        <span id="membersCount" class="pill mono">0</span>
+      </div>
+      <div class="members-filter-wrap">
+        <input id="membersFilter" type="search" placeholder="Filter members...">
+      </div>
+      <div id="membersList" class="members-list"></div>
+    </aside>
+  </div>
+
+  <!-- Command Palette (Ctrl+K) -->
+  <div id="paletteBackdrop" class="modal-backdrop hidden">
+    <div class="palette">
+      <input id="paletteInput" type="text" placeholder="Jump to channel, network, or run action..." autocomplete="off">
+      <div id="paletteList" class="palette-list"></div>
+    </div>
+  </div>
+
+  <!-- Add / Edit Network Modal -->
+  <div id="networkModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="netModalTitle">Add Network</h2>
+        <button class="icon-btn modal-close" data-close="networkModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="preset-row" id="presetRow"></div>
+        <form id="networkForm" class="form-grid">
+          <input type="hidden" id="netId">
+          <label class="field"><span>Network Name</span><input id="netName" required placeholder="Libera.Chat"></label>
+          <label class="field"><span>Server Host</span><input id="netHost" required placeholder="irc.libera.chat"></label>
+          <label class="field"><span>Port</span><input id="netPort" type="number" min="1" max="65535" value="6697"></label>
+          <label class="field check-row"><input id="netTls" type="checkbox" checked><span>Use TLS 1.3 (Schannel)</span></label>
+          <label class="field check-row"><input id="netTlsVerify" type="checkbox" checked><span>Verify TLS certificate</span></label>
+          <label class="field"><span>TLS SHA-256 Pin (optional)</span><input id="netTlsPin" class="mono" placeholder="Leave empty for OS CA store"></label>
+          <label class="field"><span>Nickname</span><input id="netNick" required placeholder="nullex_user"></label>
+          <label class="field"><span>Alt Nickname</span><input id="netAltNick" placeholder="nullex_user_"></label>
+          <label class="field"><span>Username</span><input id="netUser" placeholder="nullex"></label>
+          <label class="field"><span>Real Name</span><input id="netReal" placeholder="Nullex IRC"></label>
+          <label class="field">
+            <span>SASL Auth</span>
+            <select id="netSasl">
+              <option value="none">None</option>
+              <option value="plain">SASL PLAIN</option>
+              <option value="external">SASL EXTERNAL (CertFP)</option>
+            </select>
+          </label>
+          <label class="field"><span>SASL Account</span><input id="netSaslUser" placeholder="Account name"></label>
+          <label class="field"><span>SASL Password (DPAPI)</span><input id="netSaslPass" type="password" placeholder="Encrypted via Windows DPAPI"></label>
+          <label class="field"><span>Client Cert Thumbprint</span><input id="netCertThumb" class="mono" placeholder="SHA-1/256 in CurrentUser\MY"></label>
+          <label class="field span-2"><span>Auto-join Channels (comma-separated)</span><input id="netAutoJoin" placeholder="#nullex, #cpp"></label>
+          <label class="field span-2"><span>Server Password (optional, DPAPI)</span><input id="netServerPass" type="password" placeholder="Optional PASS"></label>
+          <label class="field check-row"><input id="netAutoConnect" type="checkbox"><span>Connect on startup</span></label>
+          <label class="field check-row"><input id="netAutoReconnect" type="checkbox" checked><span>Auto-reconnect</span></label>
+        </form>
+      </div>
+      <div class="modal-foot">
+        <button id="btnDeleteNet" class="btn btn-danger hidden" type="button">Delete</button>
+        <div class="spacer"></div>
+        <button class="btn btn-ghost modal-close" data-close="networkModal" type="button">Cancel</button>
+        <button id="btnSaveNet" class="btn btn-ghost" type="button">Save</button>
+        <button id="btnSaveConnectNet" class="btn btn-mint" type="button">Save &amp; Connect</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings & About Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <h2>Settings</h2>
+        <button class="icon-btn modal-close" data-close="settingsModal">&times;</button>
+      </div>
+      <div class="settings-layout">
+        <div class="settings-nav">
+          <button class="settings-tab active" data-tab="appearance">Appearance</button>
+          <button class="settings-tab" data-tab="notifications">Notifications</button>
+          <button class="settings-tab" data-tab="logging">IRC &amp; Logs</button>
+          <button class="settings-tab" data-tab="updates">Updates</button>
+          <button class="settings-tab" data-tab="about">About</button>
+        </div>
+        <div class="settings-content">
+          <div class="tab-pane" data-pane="appearance">
+            <label class="toggle-row"><div><strong>Compact IRC density</strong><p>Classic single-line timestamps and nick columns.</p></div><input id="setCompact" type="checkbox"></label>
+            <label class="toggle-row"><div><strong>Show timestamps</strong><p>Display local time beside messages.</p></div><input id="setTimestamps" type="checkbox"></label>
+            <label class="toggle-row"><div><strong>Include seconds in timestamps</strong><p>Format timestamps as HH:MM:SS.</p></div><input id="setSeconds" type="checkbox"></label>
+            <label class="toggle-row"><div><strong>Show join / part / quit events</strong><p>Display channel membership changes inline.</p></div><input id="setJoinPart" type="checkbox"></label>
+            <label class="field"><span>Message Font Size (px)</span><input id="setFontSize" type="number" min="10" max="22" value="13"></label>
+          </div>
+          <div class="tab-pane hidden" data-pane="notifications">
+            <label class="toggle-row"><div><strong>Notify on mentions</strong><p>Show Windows 11 toast notifications when highlighted.</p></div><input id="setNotifyMentions" type="checkbox"></label>
+            <label class="toggle-row"><div><strong>Notify on direct messages</strong><p>Alert on incoming private messages when unfocused.</p></div><input id="setNotifyDm" type="checkbox"></label>
+            <label class="toggle-row"><div><strong>Minimize to system tray on close</strong><p>Stay connected in the background when closing the window.</p></div><input id="setTray" type="checkbox"></label>
+            <label class="field"><span>Highlight Keywords (comma-separated)</span><input id="setHighlights" placeholder="nullex, build, deploy"></label>
+          </div>
+          <div class="tab-pane hidden" data-pane="logging">
+            <label class="toggle-row"><div><strong>Async local JSONL logging</strong><p>Write messages off-thread to %APPDATA%\Nullex\logs for parallel search.</p></div><input id="setLogging" type="checkbox"></label>
+            <label class="field"><span>Ignored Nicks (comma-separated)</span><input id="setIgnores" placeholder="spam_bot"></label>
+          </div>
+          <div class="tab-pane hidden" data-pane="updates">
+            <label class="toggle-row"><div><strong>Check GitHub Releases on startup</strong><p>Verifies downloads with SHA256SUMS.txt before applying.</p></div><input id="setAutoUpdate" type="checkbox"></label>
+            <div class="update-card">
+              <div>
+                <div class="mono" id="aboutUpdateState">Version v0.1.0</div>
+                <p class="muted small" id="aboutInstallMode">Mode: portable</p>
+              </div>
+              <div class="update-card-actions">
+                <button id="btnCheckUpdateNow" class="btn btn-ghost" type="button">Check now</button>
+                <button id="btnSettingsInstallUpdate" class="btn btn-mint hidden" type="button">Install update</button>
+              </div>
+            </div>
+            <pre id="updateNotesBox" class="license-box hidden"></pre>
+          </div>
+          <div class="tab-pane hidden" data-pane="about">
+            <div class="about-hero">
+              <img src="/logo.svg" alt="" width="40" height="40">
+              <div>
+                <div class="about-title">nullex<span class="brand-cursor"></span></div>
+                <div class="muted small">Old protocol. New experience. Zero telemetry.</div>
+              </div>
+            </div>
+            <div class="about-meta mono small" id="aboutMeta"></div>
+            <div class="about-links">
+              <a href="https://github.com/Giorgi-Apriashvili/nullex" class="link-mint ext-link">GitHub Repository</a>
+              <a href="https://github.com/Giorgi-Apriashvili/nullex/releases" class="link-mint ext-link">Releases</a>
+            </div>
+            <pre id="licenseText" class="license-box"></pre>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <div class="spacer"></div>
+        <button class="btn btn-ghost modal-close" data-close="settingsModal" type="button">Close</button>
+        <button id="btnSaveSettings" class="btn btn-mint" type="button">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Context Menu & Toast Container -->
+  <div id="contextMenu" class="context-menu hidden"></div>
+  <div id="toastStack" class="toast-stack"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
