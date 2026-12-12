@@ -371,9 +371,52 @@ CommandResult translate_input(std::string_view raw_input, std::string_view activ
 
     if (cmd == "version") {
         const auto [target, _] = pop_token(rest);
-        if (target.empty()) return make_error("Usage: /version <nick>");
         CommandResult r;
-        r.wire_lines.push_back(format_wire_line("PRIVMSG", {target, format_ctcp("VERSION")}, true));
+        if (target.empty()) {
+            r.wire_lines.push_back("VERSION\r\n");
+        } else {
+            r.wire_lines.push_back(format_wire_line("PRIVMSG", {target, format_ctcp("VERSION")}, true));
+        }
+        return r;
+    }
+
+    if (cmd == "motd" || cmd == "lusers" || cmd == "info" || cmd == "time" || cmd == "links" ||
+        cmd == "stats" || cmd == "admin" || cmd == "rules") {
+        std::string upper;
+        upper.reserve(cmd.size());
+        for (char c : cmd) upper.push_back(static_cast<char>(c - 'a' + 'A'));
+        CommandResult r;
+        if (rest.empty()) r.wire_lines.push_back(upper + "\r\n");
+        else r.wire_lines.push_back(std::format("{} {}\r\n", upper, sanitize_wire_field(rest)));
+        return r;
+    }
+
+    if (cmd == "cycle" || cmd == "hop") {
+        const auto [chan, _] = pop_token(rest);
+        const std::string_view target = chan.empty() ? active_target : chan;
+        if (is_status_target(target)) return make_error("Usage: /cycle [#channel]");
+        CommandResult r;
+        r.wire_lines.push_back(format_wire_line("PART", {target}));
+        r.wire_lines.push_back(format_wire_line("JOIN", {target}));
+        return r;
+    }
+
+    if (cmd == "ns" || cmd == "nickserv" || cmd == "cs" || cmd == "chanserv" || cmd == "ms" ||
+        cmd == "memoserv" || cmd == "hs" || cmd == "hostserv") {
+        if (rest.empty()) return make_error(std::format("Usage: /{} <command>", cmd));
+        std::string_view service = "NickServ";
+        if (cmd == "cs" || cmd == "chanserv") service = "ChanServ";
+        else if (cmd == "ms" || cmd == "memoserv") service = "MemoServ";
+        else if (cmd == "hs" || cmd == "hostserv") service = "HostServ";
+        CommandResult r;
+        r.wire_lines.push_back(format_wire_line("PRIVMSG", {service, rest}, true));
+        return r;
+    }
+
+    if (cmd == "znc") {
+        if (rest.empty()) return make_error("Usage: /znc <command>");
+        CommandResult r;
+        r.wire_lines.push_back(std::format("ZNC {}\r\n", sanitize_wire_field(rest)));
         return r;
     }
 
@@ -397,12 +440,13 @@ CommandResult translate_input(std::string_view raw_input, std::string_view activ
 }
 
 std::string help_summary() {
-    return "Commands: /join #ch [key], /part [#ch] [msg], /msg <to> <text>, /query <nick> [text], "
-           "/me <action>, /notice <to> <text>, /nick <name>, /topic [text], /whois <nick>, "
-           "/who [target], /invite <nick> [#ch], /kick <nick> [msg], /ban <nick>, /unban <mask>, "
-           "/op /deop /voice /devoice <nick>, /mode [args], /away [msg], /back, /chathistory [N], "
-           "/ignore /unignore <nick>, /ctcp <nick> <cmd>, /raw <line>, /clear, /close, "
-           "/reconnect, /disconnect, /quit [msg]";
+    return "Commands: /join #ch [key], /part [#ch] [msg], /cycle [#ch], /msg <to> <text>, "
+           "/query <nick> [text], /me <action>, /notice <to> <text>, /nick <name>, /topic [text], "
+           "/whois <nick>, /who [target], /invite <nick> [#ch], /kick <nick> [msg], /ban <nick>, "
+           "/unban <mask>, /op /deop /voice /devoice <nick>, /mode [args], /away [msg], /back, "
+           "/motd, /lusers, /time, /info, /stats, /version [nick], /ns /cs /ms /hs /znc <args>, "
+           "/chathistory [N], /ignore /unignore <nick>, /ctcp <nick> <cmd>, /raw <line>, "
+           "/clear, /close, /reconnect, /disconnect, /quit [msg]";
 }
 
 } // namespace nullex::irc

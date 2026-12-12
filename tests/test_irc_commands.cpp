@@ -58,6 +58,16 @@ TEST_CASE("Slash command translator and CTCP framing") {
     CHECK(query.target == "bob");
     REQUIRE(query.wire_lines.size() == 1);
 
+    CHECK(translate_input("/motd", "*status").wire_lines[0] == "MOTD\r\n");
+    CHECK(translate_input("/version", "*status").wire_lines[0] == "VERSION\r\n");
+    CHECK(translate_input("/ns identify pass", "*status").wire_lines[0] ==
+          "PRIVMSG NickServ :identify pass\r\n");
+    CHECK(translate_input("/znc listmods", "*status").wire_lines[0] == "ZNC listmods\r\n");
+    const auto cyc = translate_input("/cycle", "#nullex");
+    REQUIRE(cyc.wire_lines.size() == 2);
+    CHECK(cyc.wire_lines[0] == "PART #nullex\r\n");
+    CHECK(cyc.wire_lines[1] == "JOIN #nullex\r\n");
+
     const auto bad = translate_input("/nonexistent", "#nullex");
     CHECK(bad.kind == CommandActionKind::error);
 }
