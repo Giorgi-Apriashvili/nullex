@@ -56,4 +56,9 @@ std::unexpected<std::string> failf(std::format_string<Args...> fmt, Args&&... ar
 [[nodiscard]] Result<> write_file_atomic(const std::filesystem::path& path, std::string_view data);
 [[nodiscard]] std::string win32_error_message(std::uint32_t code);
 
+// Windows per-user Run key (HKCU\Software\Microsoft\Windows\CurrentVersion\Run).
+[[nodiscard]] bool is_autostart_enabled(std::wstring_view value_name = L"Nullex");
+[[nodiscard]] Result<> set_autostart_enabled(bool enabled, std::wstring_view value_name = L"Nullex",
+                                             const std::filesystem::path& exe_override = {});
+
 } // namespace nullex::core

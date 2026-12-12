@@ -486,6 +486,8 @@ private:
                                                         update::InstallMode::installer
                                                     ? "installer"
                                                     : "portable"));
+            state.set("startWithWindows",
+                      core::json::Value::boolean(core::is_autostart_enabled()));
             post_json(state);
             if (last_update_check_) post_update_state(*last_update_check_);
             flush_ui_events();
@@ -603,6 +605,19 @@ private:
         if (hwnd_) {
             apply_win11_dark_chrome(hwnd_, parsed->ui.theme);
             webview_.set_background(palette_for_theme(parsed->ui.theme).caption);
+        }
+        if (auto autostart = doc.bool_of("startWithWindows")) {
+            if (*autostart != core::is_autostart_enabled()) {
+                if (auto r = core::set_autostart_enabled(*autostart); !r) {
+                    post_json(core::json::Value::object()
+                                  .set("type", core::json::Value::string("toast"))
+                                  .set("level", core::json::Value::string("error"))
+                                  .set("text", core::json::Value::string(r.error())));
+                }
+            }
+            post_json(core::json::Value::object()
+                          .set("type", core::json::Value::string("autostartState"))
+                          .set("enabled", core::json::Value::boolean(core::is_autostart_enabled())));
         }
         (void)manager_->update_ui_config(std::move(parsed->ui));
     }

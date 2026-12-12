@@ -874,7 +874,7 @@ input:focus, select:focus { border-color: var(--mint); box-shadow: 0 0 0 2px var
 
 .settings-layout {
   display: grid;
-  grid-template-columns: 168px 1fr;
+  grid-template-columns: 176px 1fr;
   grid-template-rows: minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
@@ -888,6 +888,7 @@ input:focus, select:focus { border-color: var(--mint); box-shadow: 0 0 0 2px var
   border-radius: 6px;
   background: transparent;
   color: var(--fg-muted);
+  white-space: nowrap;
   cursor: pointer;
 }
 .settings-tab:hover { background: var(--bg-hover); color: var(--fg); }

@@ -91,6 +91,7 @@
     version: '0.3.1',
     webviewVersion: '',
     installMode: 'portable',
+    startWithWindows: false,
     license: '',
     fontLicense: '',
     systemFonts: [],
@@ -1190,6 +1191,7 @@
     updateFontPreview();
     $('setNotifyMentions').checked = ui.notifyMentions !== false;
     $('setNotifyDm').checked = ui.notifyDm !== false;
+    $('setStartWithWindows').checked = !!state.startWithWindows;
     $('setTray').checked = ui.minimizeToTray !== false;
     $('setHighlights').value = (ui.highlightWords || []).join(', ');
     $('setLogging').checked = ui.loggingEnabled !== false;
@@ -1235,7 +1237,9 @@
       ignoredNicks: $('setIgnores').value.split(',').map((s) => s.trim()).filter(Boolean),
       autoCheckUpdates: $('setAutoUpdate').checked,
     });
-    post({ type: 'saveUiConfig', ui });
+    const startWithWindows = $('setStartWithWindows').checked;
+    state.startWithWindows = startWithWindows;
+    post({ type: 'saveUiConfig', ui, startWithWindows });
     $('settingsModal').classList.add('hidden');
     showToast('Settings saved');
   };
@@ -1310,6 +1314,7 @@
         state.version = ev.version || state.version;
         state.webviewVersion = ev.webviewVersion || state.webviewVersion;
         state.installMode = ev.installMode || state.installMode;
+        state.startWithWindows = !!ev.startWithWindows;
         state.license = ev.license || state.license;
         state.fontLicense = ev.fontLicense || state.fontLicense;
         state.systemFonts = ev.systemFonts || state.systemFonts;
@@ -1337,6 +1342,9 @@
         state.config = ev.config || state.config;
         applyUiConfig();
         renderFeed();
+        break;
+      case 'autostartState':
+        state.startWithWindows = !!ev.enabled;
         break;
       case 'networkStatus': {
         const prev = state.networks.get(ev.net);

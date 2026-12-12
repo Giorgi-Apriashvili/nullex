@@ -144,3 +144,17 @@ TEST_CASE("ThreadPool executes parallel futures and respects priority") {
     pool.wait_idle();
     CHECK(counter.load() == 200);
 }
+
+TEST_CASE("Windows autostart registry query and toggle round-trip") {
+    constexpr std::wstring_view test_val = L"NullexUnitTestAutostart";
+    (void)set_autostart_enabled(false, test_val);
+    CHECK(!is_autostart_enabled(test_val));
+
+    // In restricted sandboxes HKCU\...\Run may reject writes; when writable (CI / normal desktop),
+    // verify full enable -> query -> disable cleanup round-trip.
+    if (auto enabled = set_autostart_enabled(true, test_val, L"C:\\Nullex\\nullex.exe"); enabled) {
+        CHECK(is_autostart_enabled(test_val));
+        REQUIRE(set_autostart_enabled(false, test_val).has_value());
+        CHECK(!is_autostart_enabled(test_val));
+    }
+}

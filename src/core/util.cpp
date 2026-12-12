@@ -404,4 +404,84 @@ std::string win32_error_message(std::uint32_t code) {
     return msg;
 }
 
+namespace {
+
+constexpr const wchar_t* run_reg_subkey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr const wchar_t* approved_reg_subkey =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+
+void clear_startup_approved(const std::wstring& name) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, approved_reg_subkey, 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
+        (void)RegDeleteValueW(key, name.c_str());
+        RegCloseKey(key);
+    }
+}
+
+} // namespace
+
+bool is_autostart_enabled(std::wstring_view value_name) {
+    const std::wstring name(value_name);
+    DWORD bytes = 0;
+    const LONG rc = RegGetValueW(HKEY_CURRENT_USER, run_reg_subkey, name.c_str(), RRF_RT_REG_SZ,
+                                 nullptr, nullptr, &bytes);
+    if (rc != ERROR_SUCCESS || bytes <= sizeof(wchar_t)) return false;
+
+    // Respect Windows Task Manager / Settings "Startup Apps" disabled override if present.
+    BYTE approved[16]{};
+    DWORD approved_len = sizeof(approved);
+    if (RegGetValueW(HKEY_CURRENT_USER, approved_reg_subkey, name.c_str(), RRF_RT_REG_BINARY,
+                     nullptr, approved, &approved_len) == ERROR_SUCCESS &&
+        approved_len >= 1 && (approved[0] & 0x01) != 0) {
+        return false;
+    }
+    return true;
+}
+
+Result<> set_autostart_enabled(bool enabled, std::wstring_view value_name,
+                               const std::filesystem::path& exe_override) {
+    const std::wstring name(value_name);
+    HKEY key = nullptr;
+    if (enabled) {
+        const auto target = exe_override.empty() ? exe_path() : exe_override;
+        if (target.empty()) return fail("cannot locate nullex executable path");
+        const std::wstring cmd = L"\"" + target.wstring() + L"\"";
+
+        const LONG open_rc = RegCreateKeyExW(HKEY_CURRENT_USER, run_reg_subkey, 0, nullptr, 0,
+                                             KEY_SET_VALUE, nullptr, &key, nullptr);
+        if (open_rc != ERROR_SUCCESS) {
+            return failf("failed to open startup registry key: {}",
+                         win32_error_message(static_cast<std::uint32_t>(open_rc)));
+        }
+        const DWORD cb = static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
+        const LONG set_rc = RegSetValueExW(key, name.c_str(), 0, REG_SZ,
+                                           reinterpret_cast<const BYTE*>(cmd.c_str()), cb);
+        RegCloseKey(key);
+        if (set_rc != ERROR_SUCCESS) {
+            return failf("failed to enable Start with Windows: {}",
+                         win32_error_message(static_cast<std::uint32_t>(set_rc)));
+        }
+        clear_startup_approved(name);
+        return {};
+    }
+
+    const LONG open_rc = RegOpenKeyExW(HKEY_CURRENT_USER, run_reg_subkey, 0, KEY_SET_VALUE, &key);
+    if (open_rc == ERROR_FILE_NOT_FOUND) {
+        clear_startup_approved(name);
+        return {};
+    }
+    if (open_rc != ERROR_SUCCESS) {
+        return failf("failed to open startup registry key: {}",
+                     win32_error_message(static_cast<std::uint32_t>(open_rc)));
+    }
+    const LONG del_rc = RegDeleteValueW(key, name.c_str());
+    RegCloseKey(key);
+    if (del_rc != ERROR_SUCCESS && del_rc != ERROR_FILE_NOT_FOUND) {
+        return failf("failed to disable Start with Windows: {}",
+                     win32_error_message(static_cast<std::uint32_t>(del_rc)));
+    }
+    clear_startup_approved(name);
+    return {};
+}
+
 } // namespace nullex::core
