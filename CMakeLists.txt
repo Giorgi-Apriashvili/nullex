@@ -40,7 +40,8 @@ add_library(nullex_core STATIC
     src/irc/commands.cpp
     src/irc/log_store.cpp
     src/irc/session.cpp
-    src/irc/manager.cpp)
+    src/irc/manager.cpp
+    src/update/updater.cpp)
 target_include_directories(nullex_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(nullex_core PUBLIC cxx_std_23)
 target_compile_definitions(nullex_core PUBLIC
@@ -50,6 +51,7 @@ target_link_libraries(nullex_core PUBLIC
     $<$<PLATFORM_ID:Windows>:bcrypt>
     $<$<PLATFORM_ID:Windows>:crypt32>
     $<$<PLATFORM_ID:Windows>:secur32>
+    $<$<PLATFORM_ID:Windows>:winhttp>
     $<$<PLATFORM_ID:Windows>:ws2_32>
     $<$<PLATFORM_ID:Windows>:shell32>
     $<$<PLATFORM_ID:Windows>:ole32>)

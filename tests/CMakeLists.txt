@@ -20,7 +20,8 @@ add_executable(nullex_tests
     test_irc_message.cpp
     test_irc_commands.cpp
     test_log_store.cpp
-    test_irc_session.cpp)
+    test_irc_session.cpp
+    test_updater.cpp)
 
 target_link_libraries(nullex_tests PRIVATE nullex_core doctest::doctest)
 
