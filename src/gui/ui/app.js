@@ -204,34 +204,38 @@
       };
       group.appendChild(head);
 
-      for (const b of buffers) {
-        if (b.name === '*status') continue;
-        const isActive = state.activeNet === netId && state.activeTarget.toLowerCase() === b.name.toLowerCase();
-        const row = el(
-          'div',
-          `buf-item${isActive ? ' active' : ''}${b.unread > 0 ? ' unread' : ''}${b.isChannel && !b.joined ? ' parted' : ''}`
-        );
-        const sigil = b.isChannel ? '#' : '@';
-        row.appendChild(el('span', 'buf-sigil', sigil));
-        row.appendChild(el('span', 'buf-name', b.isChannel ? b.name.replace(/^[#&]/, '') : b.name));
+      const channelBufs = buffers.filter((b) => b.name !== '*status');
+      if (channelBufs.length) {
+        const children = el('div', 'net-children');
+        for (const b of channelBufs) {
+          const isActive = state.activeNet === netId && state.activeTarget.toLowerCase() === b.name.toLowerCase();
+          const row = el(
+            'div',
+            `buf-item${isActive ? ' active' : ''}${b.unread > 0 ? ' unread' : ''}${b.isChannel && !b.joined ? ' parted' : ''}`
+          );
+          const sigil = b.isChannel ? '#' : '@';
+          row.appendChild(el('span', 'buf-sigil', sigil));
+          row.appendChild(el('span', 'buf-name', b.isChannel ? b.name.replace(/^[#&]/, '') : b.name));
 
-        if (b.mentions > 0) {
-          row.appendChild(el('span', 'badge-mention', String(b.mentions)));
-        } else if (b.unread > 0) {
-          row.appendChild(el('span', 'badge-unread'));
-        }
-
-        row.onclick = () => selectBuffer(netId, b.name);
-        row.oncontextmenu = (e) => {
-          e.preventDefault();
-          const items = [{ label: 'Clear messages', action: () => post({ type: 'clearBuffer', net: netId, target: b.name }) }];
-          if (b.isChannel && !b.joined) {
-            items.unshift({ label: `Rejoin ${b.name}`, action: () => post({ type: 'send', net: netId, target: '*status', text: `/join ${b.name}` }) });
+          if (b.mentions > 0) {
+            row.appendChild(el('span', 'badge-mention', String(b.mentions)));
+          } else if (b.unread > 0) {
+            row.appendChild(el('span', 'badge-unread'));
           }
-          items.push({ label: b.isChannel ? 'Part & close' : 'Close query', danger: true, action: () => post({ type: 'closeBuffer', net: netId, target: b.name }) });
-          openContextMenu(e.clientX, e.clientY, items);
-        };
-        group.appendChild(row);
+
+          row.onclick = () => selectBuffer(netId, b.name);
+          row.oncontextmenu = (e) => {
+            e.preventDefault();
+            const items = [{ label: 'Clear messages', action: () => post({ type: 'clearBuffer', net: netId, target: b.name }) }];
+            if (b.isChannel && !b.joined) {
+              items.unshift({ label: `Rejoin ${b.name}`, action: () => post({ type: 'send', net: netId, target: '*status', text: `/join ${b.name}` }) });
+            }
+            items.push({ label: b.isChannel ? 'Part & close' : 'Close query', danger: true, action: () => post({ type: 'closeBuffer', net: netId, target: b.name }) });
+            openContextMenu(e.clientX, e.clientY, items);
+          };
+          children.appendChild(row);
+        }
+        group.appendChild(children);
       }
 
       tree.appendChild(group);

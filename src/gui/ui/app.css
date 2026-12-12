@@ -94,7 +94,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 12px 8px 14px;
+  padding: 9px 10px 6px 12px;
 }
 .brand { display: flex; align-items: center; gap: 8px; }
 .brand-mark { display: block; filter: drop-shadow(0 0 8px rgba(142, 250, 196, 0.22)); }
@@ -113,15 +113,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .brand-actions { display: flex; gap: 2px; }
 
 .jump-trigger {
-  margin: 4px 10px 8px;
-  height: 31px;
-  padding: 0 9px;
+  margin: 2px 8px 6px;
+  height: 28px;
+  padding: 0 8px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 6px;
   color: var(--fg-muted);
   cursor: pointer;
   transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
@@ -137,21 +137,21 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: var(--fg-subtle);
 }
 
-.network-tree { flex: 1; overflow-y: auto; padding: 4px 8px 12px; }
-.net-group { margin-bottom: 10px; }
+.network-tree { flex: 1; overflow-y: auto; padding: 2px 6px 10px; }
+.net-group { margin-bottom: 6px; }
 .net-header {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 8px;
-  margin-bottom: 2px;
-  border-radius: 6px;
+  height: 26px;
+  padding: 0 7px 0 8px;
+  border-radius: 5px;
   border-left: 2px solid transparent;
   cursor: pointer;
   color: var(--fg-muted);
   font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
 }
@@ -164,7 +164,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border: 0;
   background: transparent;
   color: var(--fg-muted);
-  padding: 2px 4px;
+  padding: 1px 4px;
   border-radius: 4px;
   cursor: pointer;
 }
@@ -183,25 +183,59 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .status-dot.connecting, .status-dot.registering, .status-dot.reconnecting { background: var(--amber); }
 .status-dot.error { background: var(--rose); }
 
+.net-children {
+  position: relative;
+  padding-left: 22px;
+  margin-top: 1px;
+}
+
 .buf-item {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 7px;
-  height: 30px;
-  padding: 0 9px 0 14px;
+  gap: 2px;
+  height: 24px;
+  padding: 0 7px 0 6px;
   margin: 1px 0;
-  border-radius: 6px;
+  border-radius: 5px;
   border-left: 2px solid transparent;
   color: var(--fg-muted);
   cursor: pointer;
   transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
 }
+.buf-item::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+.buf-item:last-child::before {
+  bottom: auto;
+  height: 14px;
+}
+.buf-item::after {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: 12px;
+  width: 9px;
+  height: 1px;
+  background: var(--border-strong);
+  pointer-events: none;
+  transition: background 120ms ease;
+}
 .buf-item:hover { background: var(--bg-hover); color: var(--fg-soft); }
+.buf-item:hover::after { background: var(--fg-subtle); }
 .buf-item.active { background: var(--bg-active); border-left-color: var(--mint); color: #fff; font-weight: 500; }
+.buf-item.active::after { background: rgba(142, 250, 196, 0.65); }
 .buf-item.unread { color: var(--fg); font-weight: 500; }
-.buf-sigil { font-family: var(--font-mono); color: var(--fg-subtle); font-size: 12px; width: 12px; text-align: center; }
+.buf-sigil { font-family: var(--font-mono); color: var(--fg-subtle); font-size: 12px; line-height: 1; flex-shrink: 0; }
 .buf-item.active .buf-sigil { color: var(--mint); }
-.buf-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.buf-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
 .buf-item.parted .buf-name { opacity: 0.45; }
 .badge-unread { width: 6px; height: 6px; border-radius: 50%; background: var(--fg-muted); }
 .badge-mention {
