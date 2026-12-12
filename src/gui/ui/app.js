@@ -166,10 +166,22 @@
       const net = state.networks.get(netId);
       if (!net) continue;
 
+      const buffers = net.buffers || [{ name: '*status', isChannel: false }];
+      const statusBuf = buffers.find((b) => b.name === '*status') || { unread: 0, mentions: 0 };
+      const statusActive = state.activeNet === netId && state.activeTarget.toLowerCase() === '*status';
+
       const group = el('div', 'net-group');
-      const head = el('div', 'net-header');
+      const head = el(
+        'div',
+        `net-header${statusActive ? ' active' : ''}${statusBuf.unread > 0 ? ' unread' : ''}`
+      );
       head.appendChild(el('span', `status-dot ${net.error ? 'error' : net.state}`));
       head.appendChild(el('span', 'net-name', net.name || net.host));
+      if (statusBuf.mentions > 0) {
+        head.appendChild(el('span', 'badge-mention', String(statusBuf.mentions)));
+      } else if (statusBuf.unread > 0) {
+        head.appendChild(el('span', 'badge-unread'));
+      }
       const editBtn = el('button', 'net-edit', '\u270e');
       editBtn.title = 'Edit network';
       editBtn.onclick = (e) => {
@@ -185,22 +197,23 @@
             ? { label: 'Disconnect', action: () => post({ type: 'disconnect', net: netId }) }
             : { label: 'Connect', action: () => post({ type: 'connect', net: netId }) },
           { label: 'Join channel...', action: () => promptJoin(netId) },
+          { label: 'Clear status', action: () => post({ type: 'clearBuffer', net: netId, target: '*status' }) },
+          { sep: true },
           { label: 'Edit network...', action: () => openNetworkModal(netId) },
         ]);
       };
       group.appendChild(head);
 
-      const buffers = net.buffers || [{ name: '*status', isChannel: false }];
       for (const b of buffers) {
+        if (b.name === '*status') continue;
         const isActive = state.activeNet === netId && state.activeTarget.toLowerCase() === b.name.toLowerCase();
-        const isStatus = b.name === '*status';
         const row = el(
           'div',
           `buf-item${isActive ? ' active' : ''}${b.unread > 0 ? ' unread' : ''}${b.isChannel && !b.joined ? ' parted' : ''}`
         );
-        const sigil = isStatus ? '\u2318' : b.isChannel ? '#' : '@';
+        const sigil = b.isChannel ? '#' : '@';
         row.appendChild(el('span', 'buf-sigil', sigil));
-        row.appendChild(el('span', 'buf-name', isStatus ? 'status' : b.isChannel ? b.name.replace(/^[#&]/, '') : b.name));
+        row.appendChild(el('span', 'buf-name', b.isChannel ? b.name.replace(/^[#&]/, '') : b.name));
 
         if (b.mentions > 0) {
           row.appendChild(el('span', 'badge-mention', String(b.mentions)));
@@ -212,12 +225,10 @@
         row.oncontextmenu = (e) => {
           e.preventDefault();
           const items = [{ label: 'Clear messages', action: () => post({ type: 'clearBuffer', net: netId, target: b.name }) }];
-          if (!isStatus) {
-            if (b.isChannel && !b.joined) {
-              items.unshift({ label: `Rejoin ${b.name}`, action: () => post({ type: 'send', net: netId, target: '*status', text: `/join ${b.name}` }) });
-            }
-            items.push({ label: b.isChannel ? 'Part & close' : 'Close query', danger: true, action: () => post({ type: 'closeBuffer', net: netId, target: b.name }) });
+          if (b.isChannel && !b.joined) {
+            items.unshift({ label: `Rejoin ${b.name}`, action: () => post({ type: 'send', net: netId, target: '*status', text: `/join ${b.name}` }) });
           }
+          items.push({ label: b.isChannel ? 'Part & close' : 'Close query', danger: true, action: () => post({ type: 'closeBuffer', net: netId, target: b.name }) });
           openContextMenu(e.clientX, e.clientY, items);
         };
         group.appendChild(row);
@@ -659,9 +670,9 @@
       const net = state.networks.get(netId);
       if (!net) continue;
       for (const b of net.buffers || []) {
-        const label = b.name === '*status' ? `${net.name} / status` : `${b.name} (${net.name})`;
+        const label = b.name === '*status' ? net.name : `${b.name} (${net.name})`;
         if (!q || label.toLowerCase().includes(q)) {
-          items.push({ label, hint: b.unread ? `${b.unread} unread` : net.state, run: () => selectBuffer(netId, b.name) });
+          items.push({ label, hint: b.unread ? `${b.unread} unread` : b.name === '*status' ? `server \u00b7 ${net.state}` : net.state, run: () => selectBuffer(netId, b.name) });
         }
       }
     }
