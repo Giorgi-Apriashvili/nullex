@@ -1,0 +1,107 @@
+#pragma once
+
+#include "core/json.hpp"
+#include "core/ring_buffer.hpp"
+#include "core/thread_pool.hpp"
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <filesystem>
+#include <future>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace nullex::irc {
+
+enum class EntryKind {
+    message,
+    action,
+    notice,
+    system,
+    join,
+    part,
+    quit,
+    kick,
+    nick,
+    topic,
+    mode,
+    error,
+};
+
+[[nodiscard]] std::string_view entry_kind_name(EntryKind k);
+[[nodiscard]] EntryKind entry_kind_from_name(std::string_view name);
+
+struct ChatEntry {
+    std::uint64_t id = 0;
+    std::int64_t timestamp_ms = 0;
+    std::string network_id;
+    std::string target; // "*status", "#channel", or nick
+    EntryKind kind = EntryKind::message;
+    std::string sender;
+    std::string sender_prefix; // e.g. "@"
+    std::string text;          // raw text (may contain mIRC codes)
+    std::string msgid;         // IRCv3 msgid if present
+    bool highlight = false;
+    bool self = false;
+
+    [[nodiscard]] core::json::Value to_json() const;
+    [[nodiscard]] static std::optional<ChatEntry> from_json(const core::json::Value& v);
+};
+
+struct SearchQuery {
+    std::string text;
+    std::string network_id; // optional filter
+    std::string target;     // optional filter
+    std::size_t max_results = 200;
+};
+
+// Async batched JSONL log writer + parallel multi-threaded log searcher.
+class LogStore {
+public:
+    LogStore(core::ThreadPool& pool, std::filesystem::path root_dir = {});
+    ~LogStore();
+
+    LogStore(const LogStore&) = delete;
+    LogStore& operator=(const LogStore&) = delete;
+
+    void set_enabled(bool enabled) { enabled_.store(enabled, std::memory_order_relaxed); }
+    [[nodiscard]] bool enabled() const { return enabled_.load(std::memory_order_relaxed); }
+
+    // Lock-free-friendly async append; returns immediately without blocking I/O threads.
+    void append(ChatEntry entry);
+
+    // Blocks until all queued log entries have been flushed to disk.
+    void flush();
+
+    // Loads up to `limit` most recent messages for a buffer (runs asynchronously on ThreadPool).
+    [[nodiscard]] std::future<std::vector<ChatEntry>> load_recent(std::string network_id,
+                                                                  std::string target,
+                                                                  std::size_t limit = 150) const;
+
+    // Parallel full-text search across log files fanned out over ThreadPool workers.
+    [[nodiscard]] std::future<std::vector<ChatEntry>> search(SearchQuery query) const;
+
+    [[nodiscard]] static std::string safe_filename(std::string_view raw);
+
+private:
+    void writer_loop(std::stop_token st);
+    void write_batch(const std::vector<ChatEntry>& batch);
+
+    core::ThreadPool& pool_;
+    std::filesystem::path root_;
+    std::atomic<bool> enabled_{true};
+
+    core::MpscBatchQueue<ChatEntry> queue_;
+    std::mutex wake_mu_;
+    std::condition_variable_any wake_cv_;
+    std::condition_variable flush_cv_;
+    std::atomic<std::uint64_t> enqueued_{0};
+    std::atomic<std::uint64_t> written_{0};
+    std::jthread writer_thread_;
+};
+
+} // namespace nullex::irc
