@@ -1,0 +1,44 @@
+cmake_minimum_required(VERSION 3.28)
+
+project(nullex
+    VERSION 0.1.0
+    DESCRIPTION "Modern, high-performance, parallelized IRC client for Windows 11"
+    LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    if(WIN32)
+        set(CMAKE_INSTALL_PREFIX "$ENV{USERPROFILE}/programs/nullex" CACHE PATH "Install prefix" FORCE)
+    else()
+        set(CMAKE_INSTALL_PREFIX "$ENV{HOME}/.local" CACHE PATH "Install prefix" FORCE)
+    endif()
+endif()
+file(TO_CMAKE_PATH "${CMAKE_INSTALL_PREFIX}" CMAKE_INSTALL_PREFIX)
+
+if(PROJECT_IS_TOP_LEVEL)
+    option(NULLEX_BUILD_TESTS "Build the Nullex unit and integration tests" ON)
+else()
+    option(NULLEX_BUILD_TESTS "Build the Nullex unit and integration tests" OFF)
+endif()
+
+add_library(nullex_core INTERFACE)
+target_include_directories(nullex_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_features(nullex_core INTERFACE cxx_std_23)
+target_compile_definitions(nullex_core INTERFACE
+    NULLEX_VERSION="${PROJECT_VERSION}"
+    $<$<PLATFORM_ID:Windows>:UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN>)
+
+if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    target_compile_options(nullex_core INTERFACE /W4 /permissive- /utf-8 /EHsc)
+else()
+    target_compile_options(nullex_core INTERFACE -Wall -Wextra -Wpedantic)
+endif()
+
+if(NULLEX_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

@@ -1,0 +1,4 @@
+CompileFlags:
+  CompilationDatabase: build/clang-cl-debug
+Diagnostics:
+  UnusedIncludes: None
