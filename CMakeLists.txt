@@ -30,7 +30,8 @@ add_library(nullex_core STATIC
     src/core/thread_pool.cpp
     src/core/json.cpp
     src/core/crypto.cpp
-    src/core/secrets.cpp)
+    src/core/secrets.cpp
+    src/core/config.cpp)
 target_include_directories(nullex_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(nullex_core PUBLIC cxx_std_23)
 target_compile_definitions(nullex_core PUBLIC

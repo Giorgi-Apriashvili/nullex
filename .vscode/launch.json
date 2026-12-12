@@ -1,0 +1,35 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Nullex (Live UI Dev)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/clang-cl-debug/nullex.exe",
+      "args": [],
+      "env": {
+        "NULLEX_DEV_UI_DIR": "${workspaceFolder}/src/gui/ui",
+        "NULLEX_DEVTOOLS": "1"
+      },
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Build Nullex (Debug)"
+    },
+    {
+      "name": "Nullex (CMake Launch Target)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${command:cmake.launchTargetPath}",
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Nullex Tests",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/clang-cl-debug/tests/nullex_tests.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "terminal": "integrated"
+    }
+  ]
+}

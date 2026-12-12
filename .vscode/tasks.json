@@ -1,0 +1,36 @@
+{
+  "version": "2.0.0",
+  "options": {
+    "shell": {
+      "executable": "cmd.exe",
+      "args": ["/d", "/c"]
+    }
+  },
+  "tasks": [
+    {
+      "label": "Build Nullex (Debug)",
+      "type": "shell",
+      "command": "cmake --preset clang-cl-debug && cmake --build --preset clang-cl-debug",
+      "problemMatcher": ["$msCompile"],
+      "group": { "kind": "build", "isDefault": true },
+      "presentation": { "reveal": "silent", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "Run Nullex Tests",
+      "type": "shell",
+      "command": "cmake --build --preset clang-cl-debug --target nullex_tests && ctest --preset clang-cl-debug --output-on-failure",
+      "problemMatcher": ["$msCompile"],
+      "group": { "kind": "test", "isDefault": true },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "Build & Install Nullex (Release)",
+      "detail": "Configure and build clang-cl Release, then install to %USERPROFILE%\\programs\\nullex",
+      "type": "shell",
+      "command": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release && cmake --install build/clang-cl-release",
+      "problemMatcher": ["$msCompile"],
+      "group": "build",
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    }
+  ]
+}

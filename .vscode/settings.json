@@ -1,0 +1,18 @@
+{
+  "cmake.useCMakePresets": "always",
+  "cmake.configureOnOpen": true,
+  "cmake.options.statusBarVisibility": "visible",
+  "cmake.defaultVariants": {},
+  "cmake.statusbar.advanced": {
+    "build": { "visibility": "visible" },
+    "launch": { "visibility": "visible" },
+    "debug": { "visibility": "visible" },
+    "ctest": { "visibility": "visible" }
+  },
+  "clangd.arguments": [
+    "--compile-commands-dir=${workspaceFolder}/build/clang-cl-debug",
+    "--header-insertion=never",
+    "--completion-style=detailed"
+  ],
+  "editor.formatOnSave": false
+}
