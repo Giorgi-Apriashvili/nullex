@@ -105,6 +105,7 @@
     messages: new Map(), // "net\0target" -> entry[]
     members: new Map(),  // "net\0target" -> member[]
     history: new Map(),  // "net\0target" -> { items: [], idx: 0 }
+    drafts: new Map(),   // "net\0target" -> string
     stickToBottom: true,
     sidebarVisible: true,
     membersVisible: true,
@@ -308,6 +309,7 @@
       $('connDot').className = 'status-dot';
       $('connLabel').textContent = 'Offline';
       $('composerNick').textContent = 'nullex';
+      $('composerInput').placeholder = 'Message or /command...';
       $('composerTls').textContent = '';
       $('emptyHero').classList.remove('hidden');
       $('btnHeroConnect').classList.add('hidden');
@@ -335,6 +337,9 @@
     const stateLabel = net.state === 'connected' ? `Connected${lat}` : net.state;
     $('connLabel').textContent = stateLabel;
     $('composerNick').textContent = net.nick || 'nullex';
+    $('composerInput').placeholder = isStatus
+      ? `Run /command on ${net.name}...`
+      : `Message ${state.activeTarget} or /command...`;
 
     if (net.tlsProtocol) {
       $('composerTls').textContent = `${net.tlsProtocol} ${net.tlsCipher || ''} ${net.tlsVerified ? '\u2713' : '(unverified)'}`;
@@ -721,11 +726,37 @@
     listEl.appendChild(frag);
   };
 
-  // --- Buffer Selection ---
+  // --- Buffer Selection & Per-Buffer Drafts ---
+  const resizeComposer = () => {
+    const input = $('composerInput');
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+  };
+
+  const saveActiveDraft = () => {
+    if (!state.activeNet) return;
+    const key = bufKey(state.activeNet, state.activeTarget);
+    const val = $('composerInput').value;
+    if (val) state.drafts.set(key, val);
+    else state.drafts.delete(key);
+  };
+
+  const restoreActiveDraft = () => {
+    const input = $('composerInput');
+    const key = state.activeNet ? bufKey(state.activeNet, state.activeTarget) : '';
+    input.value = (key && state.drafts.get(key)) || '';
+    resizeComposer();
+    const len = input.value.length;
+    input.setSelectionRange(len, len);
+  };
+
   const selectBuffer = (netId, target) => {
+    saveActiveDraft();
+    closeComplete();
     state.activeNet = netId;
     state.activeTarget = target;
     state.stickToBottom = true;
+    restoreActiveDraft();
     post({ type: 'selectBuffer', net: netId, target });
     renderSidebar();
     renderHeader();
@@ -737,8 +768,11 @@
   const insertMention = (nick) => {
     const input = $('composerInput');
     const val = input.value;
-    const suffix = val.trim().length === 0 ? `${nick}: ` : `${nick} `;
+    const needsLeadSpace = val.length > 0 && !/\s$/.test(val);
+    const suffix = val.trim().length === 0 ? `${nick}: ` : `${needsLeadSpace ? ' ' : ''}${nick} `;
     input.value = val + suffix;
+    saveActiveDraft();
+    resizeComposer();
     input.focus();
   };
 
@@ -746,6 +780,8 @@
     selectBuffer(netId, '*status');
     const input = $('composerInput');
     input.value = '/join #';
+    saveActiveDraft();
+    resizeComposer();
     input.focus();
   };
 
@@ -808,6 +844,8 @@
     input.value = input.value.slice(0, start) + text + input.value.slice(end);
     const pos = start + text.length;
     input.setSelectionRange(pos, pos);
+    saveActiveDraft();
+    resizeComposer();
   };
 
   const renderCompletePopup = () => {
@@ -845,6 +883,7 @@
     h.idx = h.items.length;
 
     post({ type: 'send', net: state.activeNet, target: state.activeTarget, text: raw });
+    state.drafts.delete(key);
     input.value = '';
     input.style.height = 'auto';
   };
@@ -1329,14 +1368,20 @@
           state.networkOrder.push(n.net);
         }
         applyUiConfig();
-        if (!state.networks.has(state.activeNet)) {
-          state.activeNet = state.networkOrder[0] || '';
+        const hasActive = state.networks.has(state.activeNet);
+        const nextNet = hasActive ? state.activeNet : (state.networkOrder[0] || '');
+        const nextTarget = hasActive ? state.activeTarget : '*status';
+        if (nextNet) {
+          selectBuffer(nextNet, nextTarget);
+        } else {
+          saveActiveDraft();
+          state.activeNet = '';
           state.activeTarget = '*status';
+          restoreActiveDraft();
+          renderSidebar();
+          renderHeader();
         }
-        renderSidebar();
-        renderHeader();
         if (!$('serverListModal').classList.contains('hidden')) renderServerList();
-        if (state.activeNet) selectBuffer(state.activeNet, state.activeTarget);
         break;
       case 'configUpdated':
         state.config = ev.config || state.config;
@@ -1363,7 +1408,10 @@
           net.buffers = ev.buffers || [];
           const stillExists = net.buffers.some((b) => b.name.toLowerCase() === state.activeTarget.toLowerCase());
           if (ev.net === state.activeNet && !stillExists) {
+            state.drafts.delete(bufKey(ev.net, state.activeTarget));
+            closeComplete();
             state.activeTarget = '*status';
+            restoreActiveDraft();
             renderFeed();
           }
           renderSidebar();
@@ -1564,8 +1612,8 @@
 
     const input = $('composerInput');
     input.oninput = () => {
-      input.style.height = 'auto';
-      input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+      resizeComposer();
+      saveActiveDraft();
       if (state.complete.open) closeComplete();
     };
     input.onkeydown = (e) => {
@@ -1608,6 +1656,8 @@
           e.preventDefault();
           h.idx -= 1;
           input.value = h.items[h.idx];
+          saveActiveDraft();
+          resizeComposer();
         }
       } else if (e.key === 'ArrowDown' && input.selectionStart === input.value.length) {
         const h = state.history.get(bufKey(state.activeNet, state.activeTarget));
@@ -1615,6 +1665,8 @@
           e.preventDefault();
           h.idx += 1;
           input.value = h.idx < h.items.length ? h.items[h.idx] : '';
+          saveActiveDraft();
+          resizeComposer();
         }
       }
     };
