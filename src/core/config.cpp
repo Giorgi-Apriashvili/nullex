@@ -152,6 +152,8 @@ json::Value Config::to_json() const {
                              .set("notifyMentions", json::Value::boolean(ui.notify_mentions))
                              .set("notifyDm", json::Value::boolean(ui.notify_dm))
                              .set("loggingEnabled", json::Value::boolean(ui.logging_enabled))
+                             .set("backlogPreloadLines", json::Value::integer(ui.backlog_preload_lines))
+                             .set("logDirectory", json::Value::string(ui.log_directory))
                              .set("autoCheckUpdates", json::Value::boolean(ui.auto_check_updates))
                              .set("fontFamily", json::Value::string(ui.font_family))
                              .set("monoUi", json::Value::boolean(ui.mono_ui))
@@ -196,6 +198,13 @@ Result<Config> Config::from_json(const json::Value& v) {
         if (auto b = u->bool_of("notifyMentions")) cfg.ui.notify_mentions = *b;
         if (auto b = u->bool_of("notifyDm")) cfg.ui.notify_dm = *b;
         if (auto b = u->bool_of("loggingEnabled")) cfg.ui.logging_enabled = *b;
+        if (auto n = u->int_of("backlogPreloadLines")) {
+            const int val = static_cast<int>(*n);
+            cfg.ui.backlog_preload_lines = val < 0 ? -1 : std::clamp<int>(val, 0, 100'000);
+        }
+        if (auto s = u->string_of("logDirectory")) {
+            cfg.ui.log_directory = std::string(trim(*s));
+        }
         if (auto b = u->bool_of("autoCheckUpdates")) cfg.ui.auto_check_updates = *b;
         if (auto s = u->string_of("fontFamily"); s && !s->empty()) cfg.ui.font_family = *s;
         if (auto b = u->bool_of("monoUi")) cfg.ui.mono_ui = *b;

@@ -47,6 +47,8 @@ struct UiConfig {
     bool notify_mentions = true;
     bool notify_dm = true;
     bool logging_enabled = true;
+    int backlog_preload_lines = 100; // 0 = off, -1 = all, >0 = count
+    std::string log_directory;       // empty = default %APPDATA%\Nullex\logs
     bool auto_check_updates = true;
     std::string font_family = "Geist Mono";
     bool mono_ui = false;

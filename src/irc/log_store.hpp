@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <future>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -60,10 +61,25 @@ struct SearchQuery {
     std::size_t max_results = 200;
 };
 
-// Async batched plain-text IRC log writer (.log, with legacy .jsonl read support)
-// and parallel multi-threaded log searcher.
+struct ArchiveInfo {
+    bool has_logs = false;
+    std::string oldest_date; // "YYYY-MM-DD" or "YYYY-MM"
+    std::size_t file_count = 0;
+};
+
+struct HistoryPage {
+    std::vector<ChatEntry> entries;
+    bool has_more = false;
+    std::string oldest_date;
+    bool truncated = false;
+};
+
+// Async batched plain-text IRC log writer (.log, with ZNC daily YYYY-MM-DD.log and
+// legacy .jsonl read support) and parallel multi-threaded log searcher.
 class LogStore {
 public:
+    static constexpr std::size_t default_full_history_cap = 50'000;
+
     LogStore(core::ThreadPool& pool, std::filesystem::path root_dir = {});
     ~LogStore();
 
@@ -73,11 +89,26 @@ public:
     void set_enabled(bool enabled) { enabled_.store(enabled, std::memory_order_relaxed); }
     [[nodiscard]] bool enabled() const { return enabled_.load(std::memory_order_relaxed); }
 
+    void set_root_dir(std::filesystem::path root_dir);
+    [[nodiscard]] std::filesystem::path root_dir() const;
+
     // Lock-free-friendly async append; returns immediately without blocking I/O threads.
     void append(ChatEntry entry);
 
     // Blocks until all queued log entries have been flushed to disk.
     void flush();
+
+    // Fast metadata inspection (filenames only) to detect whether archived logs exist.
+    [[nodiscard]] ArchiveInfo archive_info_sync(std::string_view network_id,
+                                                std::string_view target,
+                                                std::string_view alt_network = {}) const;
+
+    // Cursor-based history loader. limit == 0 loads the entire archive up to max_full_entries.
+    [[nodiscard]] HistoryPage load_history_sync(
+        std::string_view network_id, std::string_view target, std::size_t limit = 150,
+        std::optional<std::int64_t> before_ts = std::nullopt,
+        std::size_t max_full_entries = default_full_history_cap,
+        std::string_view alt_network = {}) const;
 
     // Loads up to `limit` most recent messages for a buffer (synchronous helper or async future).
     [[nodiscard]] std::vector<ChatEntry> load_recent_sync(std::string_view network_id,
@@ -92,15 +123,16 @@ public:
 
     [[nodiscard]] static std::string safe_filename(std::string_view raw);
     [[nodiscard]] static std::string format_text_line(const ChatEntry& entry);
-    [[nodiscard]] static std::optional<ChatEntry> parse_text_line(std::string_view line,
-                                                                  std::string_view network_id = {},
-                                                                  std::string_view target = {});
+    [[nodiscard]] static std::optional<ChatEntry> parse_text_line(
+        std::string_view line, std::string_view network_id = {}, std::string_view target = {},
+        std::string_view fallback_date = {});
 
 private:
     void writer_loop(std::stop_token st);
     void write_batch(const std::vector<ChatEntry>& batch);
 
     core::ThreadPool& pool_;
+    mutable std::mutex root_mu_;
     std::filesystem::path root_;
     std::atomic<bool> enabled_{true};
 
