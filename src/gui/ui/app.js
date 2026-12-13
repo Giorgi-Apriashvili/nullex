@@ -108,6 +108,8 @@
     webviewVersion: '',
     installMode: 'portable',
     startWithWindows: false,
+    defaultLogsDir: '',
+    activeLogsDir: '',
     license: '',
     fontLicense: '',
     systemFonts: [],
@@ -118,10 +120,12 @@
     networkOrder: [],
     activeNet: '',
     activeTarget: '*status',
-    messages: new Map(), // "net\0target" -> entry[]
-    members: new Map(),  // "net\0target" -> member[]
-    history: new Map(),  // "net\0target" -> { items: [], idx: 0 }
-    drafts: new Map(),   // "net\0target" -> string
+    messages: new Map(),   // "net\0target" -> entry[]
+    bufferMeta: new Map(), // "net\0target" -> { hasMoreHistory, oldestArchiveDate, chathistorySupported, cap }
+    members: new Map(),    // "net\0target" -> member[]
+    history: new Map(),    // "net\0target" -> { items: [], idx: 0 }
+    drafts: new Map(),     // "net\0target" -> string
+    pendingHistoryAnchor: null,
     stickToBottom: true,
     sidebarVisible: true,
     membersVisible: true,
@@ -146,6 +150,25 @@
     return sec
       ? `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
       : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const localDateKey = (ms) => {
+    const d = new Date(ms);
+    const pad = (v) => String(v).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  };
+
+  const formatDateDivider = (ms) => {
+    const key = localDateKey(ms);
+    const now = Date.now();
+    if (key === localDateKey(now)) return 'Today';
+    if (key === localDateKey(now - 86400000)) return 'Yesterday';
+    return new Date(ms).toLocaleDateString(undefined, {
+      weekday: 'short',
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
   };
 
   const fmtBytes = (b) => {
@@ -312,7 +335,12 @@
           row.onclick = () => selectBuffer(netId, b.name);
           row.oncontextmenu = (e) => {
             e.preventDefault();
-            const items = [{ label: 'Clear messages', action: () => post({ type: 'clearBuffer', net: netId, target: b.name }) }];
+            const items = [
+              { label: 'Load 300 older', action: () => { selectBuffer(netId, b.name); requestLoadHistory(false); } },
+              { label: 'Load entire backlog', action: () => { selectBuffer(netId, b.name); requestLoadHistory(true); } },
+              { sep: true },
+              { label: 'Clear messages', action: () => post({ type: 'clearBuffer', net: netId, target: b.name }) },
+            ];
             if (b.isChannel && !b.joined) {
               items.unshift({ label: `Rejoin ${b.name}`, action: () => post({ type: 'send', net: netId, target: '*status', text: `/join ${b.name}` }) });
             }
@@ -510,6 +538,7 @@
       prev &&
       !prevIsEvent &&
       Boolean(prev.backlog) === Boolean(entry.backlog) &&
+      localDateKey(prev.ts) === localDateKey(entry.ts) &&
       prev.kind === 'message' &&
       entry.kind === 'message' &&
       prev.sender === entry.sender &&
@@ -649,10 +678,97 @@
     return d;
   };
 
+  const buildDateDivider = (ms) => {
+    const d = el('div', 'date-divider');
+    d.appendChild(el('span', 'date-divider-label', formatDateDivider(ms)));
+    return d;
+  };
+
+  const requestLoadHistory = (loadAll, triggerBtn) => {
+    if (!state.activeNet || state.activeTarget === '*status') return;
+    const feed = $('messageFeed');
+    state.pendingHistoryAnchor = {
+      key: bufKey(state.activeNet, state.activeTarget),
+      prevScrollHeight: feed.scrollHeight,
+      prevScrollTop: feed.scrollTop,
+    };
+    if (triggerBtn) triggerBtn.disabled = true;
+    post({
+      type: 'loadHistory',
+      net: state.activeNet,
+      target: state.activeTarget,
+      all: !!loadAll,
+    });
+  };
+
+  const buildHistoryBar = (netId, target) => {
+    if (!netId || !target || target === '*status') return null;
+    const key = bufKey(netId, target);
+    const meta = state.bufferMeta.get(key) || {};
+    const net = state.networks.get(netId);
+    const chSupported = Boolean(
+      meta.chathistorySupported || (net && Array.isArray(net.caps) && net.caps.includes('draft/chathistory'))
+    );
+    const hasMore = Boolean(meta.hasMoreHistory);
+    if (!hasMore && !chSupported) return null;
+
+    const bar = el('div', 'history-bar');
+    const infoText = hasMore
+      ? meta.oldestArchiveDate
+        ? `Archived logs since ${meta.oldestArchiveDate}`
+        : 'Older archived logs available'
+      : 'Older server history available';
+    bar.appendChild(el('span', 'history-bar-meta', infoText));
+
+    const actions = el('div', 'history-bar-actions');
+    const btnOlder = el('button', 'history-btn', 'Load 300 older');
+    btnOlder.type = 'button';
+    btnOlder.onclick = () => requestLoadHistory(false, btnOlder);
+    actions.appendChild(btnOlder);
+
+    if (hasMore) {
+      const btnAll = el('button', 'history-btn primary', 'Load entire backlog');
+      btnAll.type = 'button';
+      btnAll.onclick = () => requestLoadHistory(true, btnAll);
+      actions.appendChild(btnAll);
+    }
+    bar.appendChild(actions);
+    return bar;
+  };
+
+  const syncHistoryBarInPlace = () => {
+    const feed = $('messageFeed');
+    const existing = feed.querySelector(':scope > .history-bar');
+    const oldH = existing ? existing.offsetHeight + 12 : 0;
+    if (existing) existing.remove();
+
+    const nextBar = buildHistoryBar(state.activeNet, state.activeTarget);
+    let newH = 0;
+    if (nextBar) {
+      feed.insertBefore(nextBar, feed.firstChild);
+      newH = nextBar.offsetHeight + 12;
+    }
+    if (!state.stickToBottom && newH !== oldH) {
+      feed.scrollTop = Math.max(0, feed.scrollTop + (newH - oldH));
+    }
+  };
+
   const renderFeed = () => {
     applyFeedClasses();
     const feed = $('messageFeed');
-    const list = state.messages.get(bufKey(state.activeNet, state.activeTarget)) || [];
+    const key = bufKey(state.activeNet, state.activeTarget);
+    const list = state.messages.get(key) || [];
+    const sameBuf = feed.dataset.bufKey === key;
+    let anchor =
+      state.pendingHistoryAnchor && state.pendingHistoryAnchor.key === key
+        ? state.pendingHistoryAnchor
+        : null;
+    if (anchor) state.pendingHistoryAnchor = null;
+    if (!anchor && sameBuf && !state.stickToBottom && feed.scrollHeight > 0) {
+      anchor = { prevScrollHeight: feed.scrollHeight, prevScrollTop: feed.scrollTop };
+    }
+    feed.dataset.bufKey = key;
+
     let maxChars = 4;
     for (const entry of list) {
       if (shouldHideEvent(entry)) continue;
@@ -661,19 +777,37 @@
     }
     applyNickColWidth(maxChars);
     const frag = document.createDocumentFragment();
-    let prev = null;
     const isStatus = state.activeTarget === '*status';
+    if (!isStatus) {
+      const bar = buildHistoryBar(state.activeNet, state.activeTarget);
+      if (bar) frag.appendChild(bar);
+    }
+
+    const todayKey = localDateKey(Date.now());
+    let prev = null;
     for (const entry of list) {
       if (shouldHideEvent(entry)) continue;
-      if (!isStatus && prev && prev.backlog && !entry.backlog) {
-        frag.appendChild(buildLiveDivider());
+      if (!isStatus) {
+        const curDay = localDateKey(entry.ts);
+        const prevDay = prev ? localDateKey(prev.ts) : null;
+        if ((prevDay && curDay !== prevDay) || (!prevDay && curDay !== todayKey)) {
+          frag.appendChild(buildDateDivider(entry.ts));
+        }
+        if (prev && prev.backlog && !entry.backlog) {
+          frag.appendChild(buildLiveDivider());
+        }
       }
       frag.appendChild(buildMessageRow(entry, prev));
       prev = entry;
     }
     feed.innerHTML = '';
     feed.appendChild(frag);
-    if (state.stickToBottom) {
+    if (anchor) {
+      const delta = feed.scrollHeight - anchor.prevScrollHeight;
+      feed.scrollTop = Math.max(0, anchor.prevScrollTop + delta);
+      state.stickToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 32;
+      $('btnJumpLatest').classList.toggle('hidden', state.stickToBottom);
+    } else if (state.stickToBottom) {
       feed.scrollTop = feed.scrollHeight;
       $('btnJumpLatest').classList.add('hidden');
     }
@@ -686,6 +820,8 @@
       list = [];
       state.messages.set(key, list);
     }
+    const meta = state.bufferMeta.get(key);
+    const cap = Math.max(4000, Math.min(50000, (meta && meta.cap) || 4000));
     let prev = null;
     for (let i = list.length - 1; i >= 0; i--) {
       if (!shouldHideEvent(list[i])) {
@@ -694,7 +830,7 @@
       }
     }
     list.push(entry);
-    if (list.length > 4000) list.shift();
+    if (list.length > cap) list.shift();
 
     if (entry.net !== state.activeNet || entry.target.toLowerCase() !== state.activeTarget.toLowerCase()) {
       return;
@@ -704,11 +840,19 @@
     if (c > state.nickColChars) applyNickColWidth(c);
     $('emptyHero').classList.add('hidden');
     const feed = $('messageFeed');
-    if (state.activeTarget !== '*status' && prev && prev.backlog && !entry.backlog) {
-      feed.appendChild(buildLiveDivider());
+    if (state.activeTarget !== '*status') {
+      if (prev && localDateKey(prev.ts) !== localDateKey(entry.ts)) {
+        feed.appendChild(buildDateDivider(entry.ts));
+      }
+      if (prev && prev.backlog && !entry.backlog) {
+        feed.appendChild(buildLiveDivider());
+      }
     }
     feed.appendChild(buildMessageRow(entry, prev));
-    if (feed.children.length > 4000) feed.removeChild(feed.firstChild);
+    if (feed.children.length > cap + 64) {
+      const firstRow = feed.querySelector(':scope > .msg-row, :scope > .date-divider, :scope > .live-divider');
+      if (firstRow) firstRow.remove();
+    }
     if (state.stickToBottom) {
       feed.scrollTop = feed.scrollHeight;
     } else {
@@ -957,6 +1101,10 @@
       { label: 'Add IRC Network...', hint: 'Ctrl+N', run: () => openNetworkModal(null) },
       { label: 'Open Settings', hint: 'Ctrl+,', run: () => openSettingsModal('appearance') },
       { label: 'Search Logs', hint: 'Ctrl+F', run: () => openSearchDrawer() },
+      ...(state.activeNet && state.activeTarget !== '*status'
+        ? [{ label: 'Load Entire Backlog', hint: state.activeTarget, run: () => requestLoadHistory(true) }]
+        : []),
+      { label: 'Open Logs Folder', hint: 'Explorer', run: () => post({ type: 'openLogsFolder', path: '' }) },
       { label: 'Check for Updates', hint: 'GitHub Releases', run: () => post({ type: 'checkUpdate' }) },
       { label: 'Quit Nullex', hint: 'Ctrl+Q', run: () => post({ type: 'quitApp' }) },
     ];
@@ -1281,6 +1429,12 @@
     $('setTray').checked = ui.minimizeToTray !== false;
     $('setHighlights').value = (ui.highlightWords || []).join(', ');
     $('setLogging').checked = ui.loggingEnabled !== false;
+    const preloadVal = typeof ui.backlogPreloadLines === 'number' ? ui.backlogPreloadLines : 100;
+    const preloadSel = $('setBacklogPreload');
+    preloadSel.value = String(preloadVal);
+    if (preloadSel.value !== String(preloadVal)) preloadSel.value = '100';
+    $('setLogDirectory').value = ui.logDirectory || '';
+    $('setLogDirectory').placeholder = state.defaultLogsDir || '%APPDATA%\\Nullex\\logs';
     $('setFallbackEncoding').value = ui.fallbackEncoding || 'windows-1252';
     $('setIgnores').value = (ui.ignoredNicks || []).join(', ');
     $('setAutoUpdate').checked = ui.autoCheckUpdates !== false;
@@ -1319,6 +1473,8 @@
       minimizeToTray: $('setTray').checked,
       highlightWords: $('setHighlights').value.split(',').map((s) => s.trim()).filter(Boolean),
       loggingEnabled: $('setLogging').checked,
+      backlogPreloadLines: Number($('setBacklogPreload').value),
+      logDirectory: $('setLogDirectory').value.trim(),
       fallbackEncoding: $('setFallbackEncoding').value || 'windows-1252',
       ignoredNicks: $('setIgnores').value.split(',').map((s) => s.trim()).filter(Boolean),
       autoCheckUpdates: $('setAutoUpdate').checked,
@@ -1401,6 +1557,8 @@
         state.webviewVersion = ev.webviewVersion || state.webviewVersion;
         state.installMode = ev.installMode || state.installMode;
         state.startWithWindows = !!ev.startWithWindows;
+        state.defaultLogsDir = ev.defaultLogsDir || state.defaultLogsDir;
+        state.activeLogsDir = ev.activeLogsDir || state.activeLogsDir;
         state.license = ev.license || state.license;
         state.fontLicense = ev.fontLicense || state.fontLicense;
         state.systemFonts = ev.systemFonts || state.systemFonts;
@@ -1432,6 +1590,7 @@
         break;
       case 'configUpdated':
         state.config = ev.config || state.config;
+        if (ev.activeLogsDir) state.activeLogsDir = ev.activeLogsDir;
         applyUiConfig();
         renderFeed();
         renderMembers();
@@ -1446,7 +1605,10 @@
         state.networks.set(ev.net, merged);
         if (!state.networkOrder.includes(ev.net)) state.networkOrder.push(ev.net);
         renderSidebar();
-        if (ev.net === state.activeNet) renderHeader();
+        if (ev.net === state.activeNet) {
+          renderHeader();
+          syncHistoryBarInPlace();
+        }
         if (!$('serverListModal').classList.contains('hidden')) renderServerList();
         break;
       }
@@ -1487,13 +1649,40 @@
           }
         }
         break;
-      case 'messages':
-        state.messages.set(bufKey(ev.net, ev.target), ev.entries || []);
+      case 'messages': {
+        const key = bufKey(ev.net, ev.target);
+        const entries = ev.entries || [];
+        state.messages.set(key, entries);
+        const prevMeta = state.bufferMeta.get(key) || {};
+        state.bufferMeta.set(key, {
+          hasMoreHistory: !!ev.hasMoreHistory,
+          oldestArchiveDate: ev.oldestArchiveDate || prevMeta.oldestArchiveDate || '',
+          chathistorySupported: !!ev.chathistorySupported,
+          cap: Math.min(50000, Math.max(4000, entries.length + 1000)),
+        });
         if (ev.net === state.activeNet && ev.target.toLowerCase() === state.activeTarget.toLowerCase()) {
           renderFeed();
           renderHeader();
         }
         break;
+      }
+      case 'historyMeta': {
+        const key = bufKey(ev.net, ev.target);
+        const prevMeta = state.bufferMeta.get(key) || {};
+        state.bufferMeta.set(key, {
+          hasMoreHistory: !!ev.hasMoreHistory,
+          oldestArchiveDate: ev.oldestArchiveDate || '',
+          chathistorySupported: !!ev.chathistorySupported,
+          cap: prevMeta.cap || 4000,
+        });
+        if (state.pendingHistoryAnchor && state.pendingHistoryAnchor.key === key) {
+          state.pendingHistoryAnchor = null;
+        }
+        if (ev.net === state.activeNet && ev.target.toLowerCase() === state.activeTarget.toLowerCase()) {
+          syncHistoryBarInPlace();
+        }
+        break;
+      }
       case 'historyLoaded': {
         const key = bufKey(ev.net, ev.target);
         const cur = state.messages.get(key) || [];
@@ -1544,6 +1733,9 @@
         break;
       }
       case 'toast':
+        // Re-enable any pending history button if a load produced 0 new entries.
+        $('messageFeed').querySelectorAll('.history-btn:disabled').forEach((b) => { b.disabled = false; });
+        state.pendingHistoryAnchor = null;
         showToast(ev.text || '', ev.level || 'info');
         break;
     }
@@ -1632,8 +1824,24 @@
         post({ type: 'connect', net: state.activeNet });
       }
     };
-    $('btnLoadHistory').onclick = () => {
-      if (state.activeNet) post({ type: 'loadHistory', net: state.activeNet, target: state.activeTarget });
+    $('btnLoadHistory').onclick = () => requestLoadHistory(false);
+    $('btnLoadHistory').oncontextmenu = (e) => {
+      e.preventDefault();
+      if (!state.activeNet || state.activeTarget === '*status') return;
+      const meta = state.bufferMeta.get(bufKey(state.activeNet, state.activeTarget)) || {};
+      const allLabel = meta.oldestArchiveDate
+        ? `Load entire backlog (since ${meta.oldestArchiveDate})`
+        : 'Load entire backlog';
+      openContextMenu(e.clientX, e.clientY, [
+        { label: 'Load 300 older messages', action: () => requestLoadHistory(false) },
+        { label: allLabel, action: () => requestLoadHistory(true) },
+        { sep: true },
+        { label: 'Open logs folder', action: () => post({ type: 'openLogsFolder', path: '' }) },
+        { label: 'Backlog & log settings...', action: () => openSettingsModal('logging') },
+      ]);
+    };
+    $('btnOpenLogsDir').onclick = () => {
+      post({ type: 'openLogsFolder', path: $('setLogDirectory').value.trim() });
     };
     $('btnSearch').onclick = () =>
       $('searchDrawer').classList.contains('hidden') ? openSearchDrawer() : closeSearchDrawer();

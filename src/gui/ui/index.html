@@ -93,7 +93,7 @@
             <span id="connDot" class="status-dot"></span>
             <span id="connLabel" class="mono">Offline</span>
           </button>
-          <button id="btnLoadHistory" class="icon-btn" title="Load older logs">
+          <button id="btnLoadHistory" class="icon-btn" title="Load 300 older logs (right-click for entire backlog)">
             <svg viewBox="0 0 16 16" width="15" height="15"><path d="M3 8a5 5 0 1 0 1.4-3.5M3 2.8v2.7h2.7M8 5.2V8l2 1.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
           <button id="btnSearch" class="icon-btn" title="Search logs (Ctrl+F)">
@@ -329,7 +329,27 @@
             <label class="field"><span>Highlight Keywords (comma-separated)</span><input id="setHighlights" placeholder="nullex, build, deploy"></label>
           </div>
           <div class="tab-pane hidden" data-pane="logging">
-            <label class="toggle-row"><div><strong>Local plain-text IRC logging</strong><p>Write readable monthly .log files off-thread to %APPDATA%\Nullex\logs for parallel search.</p></div><input id="setLogging" type="checkbox"></label>
+            <label class="toggle-row"><div><strong>Local plain-text IRC logging</strong><p>Write readable monthly .log files off-thread. Also reads ZNC daily YYYY-MM-DD.log archives.</p></div><input id="setLogging" type="checkbox"></label>
+            <label class="field">
+              <span>Backlog Preload on Channel Open</span>
+              <select id="setBacklogPreload">
+                <option value="0">Off (load on demand)</option>
+                <option value="50">Last 50 messages</option>
+                <option value="100">Last 100 messages (Default)</option>
+                <option value="250">Last 250 messages</option>
+                <option value="500">Last 500 messages</option>
+                <option value="1000">Last 1,000 messages</option>
+                <option value="-1">Entire backlog (all archived logs)</option>
+              </select>
+            </label>
+            <div class="field">
+              <label for="setLogDirectory">Log Directory (optional &mdash; ZNC daily logs supported)</label>
+              <div class="path-row">
+                <input id="setLogDirectory" class="mono" placeholder="%APPDATA%\Nullex\logs">
+                <button id="btnOpenLogsDir" class="btn btn-ghost btn-sm" type="button">Open Folder</button>
+              </div>
+              <span class="field-hint">Leave empty for default. Reads &lt;net&gt;/&lt;#channel&gt;/YYYY-MM-DD.log and YYYY-MM.log (e.g. ZNC moddata/log/&lt;user&gt;).</span>
+            </div>
             <label class="field">
               <span>Fallback Encoding (Non-UTF-8 Servers)</span>
               <select id="setFallbackEncoding">
