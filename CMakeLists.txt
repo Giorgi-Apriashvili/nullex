@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 
 project(nullex
-    VERSION 0.5.0
+    VERSION 0.6.0
     DESCRIPTION "Modern, high-performance, parallelized IRC client for Windows 11"
     LANGUAGES CXX)
 
