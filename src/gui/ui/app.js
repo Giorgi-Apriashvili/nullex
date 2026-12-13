@@ -509,6 +509,7 @@
       !isStatusBuf &&
       prev &&
       !prevIsEvent &&
+      Boolean(prev.backlog) === Boolean(entry.backlog) &&
       prev.kind === 'message' &&
       entry.kind === 'message' &&
       prev.sender === entry.sender &&
@@ -517,6 +518,7 @@
     const rowCls = [
       'msg-row',
       grouped ? 'grouped' : '',
+      entry.backlog ? 'backlog-row' : '',
       entry.highlight ? 'highlight' : '',
       entry.self ? 'self' : '',
       isEvent ? `event-row ${meta.cls}` : 'chat-row',
@@ -641,6 +643,12 @@
     return row;
   };
 
+  const buildLiveDivider = () => {
+    const d = el('div', 'live-divider');
+    d.appendChild(el('span', 'live-divider-label', 'LIVE'));
+    return d;
+  };
+
   const renderFeed = () => {
     applyFeedClasses();
     const feed = $('messageFeed');
@@ -654,8 +662,12 @@
     applyNickColWidth(maxChars);
     const frag = document.createDocumentFragment();
     let prev = null;
+    const isStatus = state.activeTarget === '*status';
     for (const entry of list) {
       if (shouldHideEvent(entry)) continue;
+      if (!isStatus && prev && prev.backlog && !entry.backlog) {
+        frag.appendChild(buildLiveDivider());
+      }
       frag.appendChild(buildMessageRow(entry, prev));
       prev = entry;
     }
@@ -692,6 +704,9 @@
     if (c > state.nickColChars) applyNickColWidth(c);
     $('emptyHero').classList.add('hidden');
     const feed = $('messageFeed');
+    if (state.activeTarget !== '*status' && prev && prev.backlog && !entry.backlog) {
+      feed.appendChild(buildLiveDivider());
+    }
     feed.appendChild(buildMessageRow(entry, prev));
     if (feed.children.length > 4000) feed.removeChild(feed.firstChild);
     if (state.stickToBottom) {

@@ -115,8 +115,8 @@ private:
                     send_line(c, std::format(":mini.irc 332 {} {} :Zero noise. Pure relay.", nick, chan));
                     send_line(c, std::format(":mini.irc 353 {} = {} :@alice +bob {}", nick, chan, nick));
                     send_line(c, std::format(":mini.irc 366 {} {} :End of /NAMES list.", nick, chan));
-                    send_line(c, std::format("@time=2026-12-12T18:00:00.000Z :alice!a@h PRIVMSG {} :hey {}, welcome!",
-                                             chan, nick));
+                    send_line(c, std::format("@time={} :alice!a@h PRIVMSG {} :hey {}, welcome!",
+                                             format_iso8601_utc(now_epoch_ms()), chan, nick));
                 } else if (msg->command == "PRIVMSG") {
                     privmsgs_.fetch_add(1);
                     send_line(c, std::format(":{}!u@h PRIVMSG {} :{}", nick, msg->param(0), msg->trailing()));
@@ -322,6 +322,274 @@ TEST_CASE("IrcSession Save & Connect while connecting or already connected never
         CHECK(saw_giorgi3);
 
         mgr.stop();
+    }
+
+    std::filesystem::remove_all(root, ec);
+}
+
+namespace {
+
+// Loopback ZNC-like bouncer test server emitting znc.in/playback BATCH + classic *** playback.
+class MiniZncServer {
+public:
+    MiniZncServer() {
+        WSADATA wsa{};
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+        listen_sock_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = 0;
+        bind(listen_sock_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+        int len = sizeof(addr);
+        getsockname(listen_sock_, reinterpret_cast<sockaddr*>(&addr), &len);
+        port_ = ntohs(addr.sin_port);
+        listen(listen_sock_, 4);
+
+        thread_ = std::jthread([this](std::stop_token st) {
+            while (!st.stop_requested()) {
+                SOCKET c = accept(listen_sock_, nullptr, nullptr);
+                if (c == INVALID_SOCKET) break;
+                serve(c, ++connections_, base_ts_);
+                closesocket(c);
+            }
+        });
+    }
+
+    ~MiniZncServer() {
+        thread_.request_stop();
+        if (listen_sock_ != INVALID_SOCKET) closesocket(listen_sock_);
+        thread_ = std::jthread{};
+        WSACleanup();
+    }
+
+    [[nodiscard]] std::uint16_t port() const { return port_; }
+
+private:
+    static void send_line(SOCKET s, std::string_view line) {
+        std::string out(line);
+        out += "\r\n";
+        ::send(s, out.data(), static_cast<int>(out.size()), 0);
+    }
+
+    static void serve(SOCKET c, int conn_num, std::int64_t base_ts) {
+        LineFramer framer;
+        std::string nick = "giorgi";
+        char buf[4096];
+        for (;;) {
+            const int n = recv(c, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            for (const auto& line : framer.feed(std::string_view(buf, static_cast<std::size_t>(n)))) {
+                auto msg = parse_line(line);
+                if (!msg) continue;
+                if (msg->command == "CAP") {
+                    const auto sub = msg->param(0);
+                    if (sub == "LS") {
+                        send_line(c, ":znc.in CAP * LS :batch server-time znc.in/server-time-iso znc.in/self-message");
+                    } else if (sub == "REQ") {
+                        send_line(c, std::format(":znc.in CAP * ACK :{}", msg->trailing()));
+                    } else if (sub == "END") {
+                        send_line(c, std::format(":znc.in 001 {} :Welcome to ZNC", nick));
+                        send_line(c, std::format(":{}!u@h JOIN #znc", nick));
+                        send_line(c, std::format(":znc.in 353 {} = #znc :@alice {}", nick, nick));
+                        send_line(c, std::format(":znc.in 366 {} #znc :End of /NAMES", nick));
+                        // 1. Modern IRCv3 znc.in/playback BATCH (replayed on every connect).
+                        send_line(c, ":znc.in BATCH +pb1 znc.in/playback #znc");
+                        send_line(c, std::format("@batch=pb1;time={} :alice!a@h PRIVMSG #znc :hey {}, missed this earlier",
+                                                 format_iso8601_utc(base_ts - 300'000), nick));
+                        send_line(c, ":znc.in BATCH -pb1");
+                        // 2. Classic *** Buffer Playback framing.
+                        send_line(c, ":***!znc@znc.in PRIVMSG #znc :Buffer Playback...");
+                        send_line(c, std::format("@time={} :alice!a@h PRIVMSG #znc :classic playback line",
+                                                 format_iso8601_utc(base_ts - 120'000)));
+                        send_line(c, ":***!znc@znc.in PRIVMSG #znc :Playback Complete.");
+                        // 3. Live real-time message after playback.
+                        send_line(c, std::format("@time={} :alice!a@h PRIVMSG #znc :live msg conn {}",
+                                                 format_iso8601_utc(now_epoch_ms()), conn_num));
+                    }
+                } else if (msg->command == "NICK") {
+                    nick = std::string(msg->param(0));
+                } else if (msg->command == "QUIT") {
+                    return;
+                }
+            }
+        }
+    }
+
+    SOCKET listen_sock_ = INVALID_SOCKET;
+    std::uint16_t port_ = 0;
+    std::int64_t base_ts_ = now_epoch_ms();
+    std::atomic<int> connections_{0};
+    std::jthread thread_;
+};
+
+} // namespace
+
+TEST_CASE("ZNC playback marks backlog, suppresses *** framing, preserves & deduplicates across reconnect") {
+    MiniZncServer znc;
+    const auto root = std::filesystem::temp_directory_path() / L"nullex_test_znc_backlog";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+
+    ManagerOptions opts;
+    opts.config_path = root / L"config.json";
+    opts.secrets_path = root / L"secrets.dpapi";
+    opts.logs_dir = root / L"logs";
+    opts.worker_threads = 4;
+    opts.io_threads = 2;
+
+    {
+        IrcManager mgr(opts);
+        std::mutex mu;
+        std::condition_variable cv;
+        std::atomic<int> backlog_notifs{0};
+
+        mgr.set_callbacks(
+            [&] {
+                std::scoped_lock lock(mu);
+                cv.notify_all();
+            },
+            [&](NotificationEvent n) {
+                if (n.text.find("missed this earlier") != std::string::npos) {
+                    backlog_notifs.fetch_add(1);
+                }
+            });
+
+        REQUIRE(mgr.start().has_value());
+        NetworkConfig net;
+        net.id = "znc";
+        net.name = "ZNC";
+        net.host = "127.0.0.1";
+        net.port = znc.port();
+        net.tls = false;
+        net.nick = "giorgi";
+        REQUIRE(mgr.upsert_network(net, std::nullopt, std::nullopt).has_value());
+
+        mgr.connect_network("znc");
+        auto wait_for_text = [&](std::string_view needle) {
+            std::unique_lock lock(mu);
+            return cv.wait_for(lock, std::chrono::seconds(6), [&] {
+                const auto msgs = mgr.buffer_messages_json("znc", "#znc");
+                const auto* arr = msgs.find("entries");
+                if (!arr) return false;
+                for (const auto& e : arr->array_val) {
+                    if (e.string_of("text").value_or("").find(needle) != std::string::npos) return true;
+                }
+                return false;
+            });
+        };
+
+        REQUIRE(wait_for_text("live msg conn 1"));
+        CHECK(backlog_notifs.load() == 0);
+
+        {
+            const auto msgs = mgr.buffer_messages_json("znc", "#znc");
+            const auto* arr = msgs.find("entries");
+            REQUIRE(arr != nullptr);
+            int saw_batch_pb = 0, saw_classic_pb = 0, saw_markers = 0, saw_live1 = 0;
+            for (const auto& e : arr->array_val) {
+                const auto t = e.string_of("text").value_or("");
+                const bool bl = e.bool_of("backlog").value_or(false);
+                if (t.find("missed this earlier") != std::string::npos) {
+                    ++saw_batch_pb;
+                    CHECK(bl == true);
+                }
+                if (t == "classic playback line") {
+                    ++saw_classic_pb;
+                    CHECK(bl == true);
+                }
+                if (t.find("Buffer Playback") != std::string::npos ||
+                    t.find("Playback Complete") != std::string::npos) {
+                    ++saw_markers;
+                }
+                if (t == "live msg conn 1") {
+                    ++saw_live1;
+                    CHECK(bl == false);
+                }
+            }
+            CHECK(saw_batch_pb == 1);
+            CHECK(saw_classic_pb == 1);
+            CHECK(saw_markers == 0);
+            CHECK(saw_live1 == 1);
+        }
+
+        // Reconnect: existing view is kept (now marked backlog), replayed ZNC lines do not duplicate!
+        mgr.connect_network("znc");
+        REQUIRE(wait_for_text("live msg conn 2"));
+
+        {
+            const auto msgs = mgr.buffer_messages_json("znc", "#znc");
+            const auto* arr = msgs.find("entries");
+            REQUIRE(arr != nullptr);
+            int saw_batch_pb = 0, saw_classic_pb = 0, saw_live1 = 0, saw_live2 = 0;
+            for (const auto& e : arr->array_val) {
+                const auto t = e.string_of("text").value_or("");
+                const bool bl = e.bool_of("backlog").value_or(false);
+                if (t.find("missed this earlier") != std::string::npos) ++saw_batch_pb;
+                if (t == "classic playback line") ++saw_classic_pb;
+                if (t == "live msg conn 1") {
+                    ++saw_live1;
+                    CHECK(bl == true); // previous session's live message preserved as backlog!
+                }
+                if (t == "live msg conn 2") {
+                    ++saw_live2;
+                    CHECK(bl == false);
+                }
+            }
+            CHECK(saw_batch_pb == 1);
+            CHECK(saw_classic_pb == 1);
+            CHECK(saw_live1 == 1);
+            CHECK(saw_live2 == 1);
+        }
+
+        mgr.stop();
+    }
+
+    // Simulate full app restart: local .log auto-preloads live msg conn 1 & 2 as backlog,
+    // deduplicating cleanly against ZNC's replay on conn 3!
+    {
+        IrcManager mgr2(opts);
+        std::mutex mu;
+        std::condition_variable cv;
+        mgr2.set_callbacks(
+            [&] {
+                std::scoped_lock lock(mu);
+                cv.notify_all();
+            },
+            nullptr);
+        REQUIRE(mgr2.start().has_value());
+        mgr2.connect_network("znc");
+        {
+            std::unique_lock lock(mu);
+            const bool ready = cv.wait_for(lock, std::chrono::seconds(6), [&] {
+                const auto msgs = mgr2.buffer_messages_json("znc", "#znc");
+                const auto* arr = msgs.find("entries");
+                if (!arr) return false;
+                bool has1 = false, has3 = false;
+                for (const auto& e : arr->array_val) {
+                    const auto t = e.string_of("text").value_or("");
+                    if (t == "live msg conn 1") has1 = true;
+                    if (t == "live msg conn 3") has3 = true;
+                }
+                return has1 && has3;
+            });
+            REQUIRE(ready);
+        }
+        const auto msgs = mgr2.buffer_messages_json("znc", "#znc");
+        const auto* arr = msgs.find("entries");
+        REQUIRE(arr != nullptr);
+        int saw_batch_pb = 0, saw_live1 = 0, saw_live3 = 0;
+        for (const auto& e : arr->array_val) {
+            const auto t = e.string_of("text").value_or("");
+            const bool bl = e.bool_of("backlog").value_or(false);
+            if (t.find("missed this earlier") != std::string::npos) { ++saw_batch_pb; CHECK(bl == true); }
+            if (t == "live msg conn 1") { ++saw_live1; CHECK(bl == true); }
+            if (t == "live msg conn 3") { ++saw_live3; CHECK(bl == false); }
+        }
+        CHECK(saw_batch_pb == 1);
+        CHECK(saw_live1 == 1);
+        CHECK(saw_live3 == 1);
+        mgr2.stop();
     }
 
     std::filesystem::remove_all(root, ec);
