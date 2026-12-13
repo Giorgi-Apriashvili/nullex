@@ -43,32 +43,33 @@ constexpr UINT tray_id_update = 1002;
 constexpr UINT tray_id_quit = 1003;
 
 constexpr ULONG_PTR copydata_irc_uri = 0x4E554C58; // 'NULX'
-constexpr COLORREF fg_caption = RGB(243, 246, 248);
 
 struct ChromePalette {
     COLORREF caption;
     COLORREF border;
+    COLORREF text;
+    bool dark;
 };
 
 ChromePalette palette_for_theme(std::string_view theme) {
-    if (theme == "obsidian") return {RGB(4, 6, 11), RGB(24, 32, 48)};
-    if (theme == "slate") return {RGB(24, 28, 38), RGB(49, 59, 80)};
-    return {RGB(15, 18, 25), RGB(38, 47, 66)}; // carbon (default)
+    if (theme == "obsidian") return {RGB(4, 6, 11), RGB(24, 32, 48), RGB(243, 246, 248), true};
+    if (theme == "slate") return {RGB(24, 28, 38), RGB(49, 59, 80), RGB(245, 247, 250), true};
+    if (theme == "mist") return {RGB(238, 241, 246), RGB(188, 198, 214), RGB(17, 24, 39), false};
+    if (theme == "paper") return {RGB(235, 231, 223), RGB(191, 183, 166), RGB(28, 25, 23), false};
+    return {RGB(15, 18, 25), RGB(38, 47, 66), RGB(243, 246, 248), true}; // carbon (default)
 }
 
-void apply_win11_dark_chrome(HWND hwnd, std::string_view theme) {
-    const BOOL dark = TRUE;
+void apply_win11_chrome(HWND hwnd, std::string_view theme) {
+    const auto pal = palette_for_theme(theme);
+    const BOOL dark = pal.dark ? TRUE : FALSE;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 
     const DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_ROUND;
     DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
 
-    const auto pal = palette_for_theme(theme);
     DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &pal.caption, sizeof(pal.caption));
     DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &pal.border, sizeof(pal.border));
-
-    const COLORREF text = fg_caption;
-    DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &text, sizeof(text));
+    DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &pal.text, sizeof(pal.text));
 }
 
 std::optional<std::string> extract_irc_uri_arg() {
@@ -215,7 +216,7 @@ public:
             return 1;
         }
 
-        apply_win11_dark_chrome(hwnd_, cfg.ui.theme);
+        apply_win11_chrome(hwnd_, cfg.ui.theme);
         tray_.add(hwnd_, wc.hIconSm ? wc.hIconSm : wc.hIcon, wc.hIcon, L"Nullex — Pure IRC Relay");
 
         manager_->set_callbacks(
@@ -603,7 +604,7 @@ private:
         parsed->ui.window_h = cur.window_h;
         parsed->ui.window_maximized = cur.window_maximized;
         if (hwnd_) {
-            apply_win11_dark_chrome(hwnd_, parsed->ui.theme);
+            apply_win11_chrome(hwnd_, parsed->ui.theme);
             webview_.set_background(palette_for_theme(parsed->ui.theme).caption);
         }
         if (auto autostart = doc.bool_of("startWithWindows")) {

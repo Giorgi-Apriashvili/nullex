@@ -7,12 +7,18 @@
     }
   };
 
-  // Perceptually spaced 16-hue dark-calibrated nick palette (matches C++ nick_color_index).
-  const NICK_COLORS = [
+  // Perceptually spaced 16-hue nick palettes calibrated for dark and light canvases.
+  const NICK_COLORS_DARK = [
     '#7ef5c0', '#6cc6ff', '#f6b868', '#d29bff',
     '#ff889c', '#5cd9d5', '#ff9d76', '#b4e878',
     '#94abff', '#f592d6', '#f2dc74', '#79d89c',
     '#6ce3f7', '#ff9b6a', '#c7a6ff', '#f28b82',
+  ];
+  const NICK_COLORS_LIGHT = [
+    '#0a7a50', '#0d63b8', '#a85c06', '#7c3aed',
+    '#c81e45', '#0c7475', '#c2410c', '#4d7c0f',
+    '#3b4fc4', '#b81d78', '#946800', '#157347',
+    '#0b6e8c', '#b84214', '#6d28d9', '#b91c1c',
   ];
 
   // Semantic micro-glyphs for non-chat IRC status & presence events.
@@ -28,13 +34,23 @@
     system: { glyph: '\u00b7', cls: 'ev-system', label: 'System' },
   };
 
-  // mIRC 0..15 palette calibrated for dark obsidian contrast.
-  const MIRC_COLORS = [
+  // mIRC 0..15 palettes calibrated for dark and light canvas readability.
+  const MIRC_COLORS_DARK = [
     '#f3f6f8', '#606c80', '#5a8dee', '#5ad48a',
     '#ff6b81', '#d97b66', '#c58af9', '#f2a65a',
     '#f7dc6f', '#8efac4', '#4cd4c0', '#67e8f9',
     '#7aa2f7', '#f28cd0', '#9aa6b8', '#cfd7e3',
   ];
+  const MIRC_COLORS_LIGHT = [
+    '#64748b', '#111827', '#1d4ed8', '#15803d',
+    '#dc2626', '#9a3412', '#7e22ce', '#c2410c',
+    '#a16207', '#0d8a5c', '#0f766e', '#0284c7',
+    '#2563eb', '#be185d', '#475569', '#6b7280',
+  ];
+
+  const VALID_THEMES = new Set(['carbon', 'slate', 'obsidian', 'mist', 'paper']);
+  const normalizeTheme = (t) => (VALID_THEMES.has(t) ? t : 'carbon');
+  const isLightTheme = (t) => t === 'mist' || t === 'paper';
 
   const SLASH_COMMANDS = [
     { cmd: '/join', hint: '#channel [key]' },
@@ -112,6 +128,7 @@
     update: null,
     updateDismissed: false,
     searchReqId: 0,
+    activeTheme: 'carbon',
     pendingTheme: 'carbon',
     pendingLayout: 'columns',
     previewLayout: '',
@@ -148,9 +165,22 @@
     return `"${clean}", "Geist Mono", "Cascadia Mono", Consolas, "Segoe UI Symbol", "Segoe UI Emoji", monospace`;
   };
 
+  const getNickColor = (idx) => {
+    const pal = isLightTheme(state.activeTheme) ? NICK_COLORS_LIGHT : NICK_COLORS_DARK;
+    return pal[((idx || 0) % pal.length + pal.length) % pal.length];
+  };
+
+  const getMircColor = (idx) => {
+    const pal = isLightTheme(state.activeTheme) ? MIRC_COLORS_LIGHT : MIRC_COLORS_DARK;
+    return typeof idx === 'number' && idx >= 0 && idx < pal.length ? pal[idx] : '';
+  };
+
   const applyThemeAttr = (theme) => {
-    const t = theme === 'slate' || theme === 'obsidian' ? theme : 'carbon';
+    const t = normalizeTheme(theme);
+    const polarityChanged = isLightTheme(t) !== isLightTheme(state.activeTheme);
+    state.activeTheme = t;
     document.documentElement.dataset.theme = t;
+    return polarityChanged;
   };
 
   const activeLayout = () =>
@@ -402,13 +432,9 @@
       if (sp.m) cls.push('irc-m');
       const node = el('span', cls.join(' '));
       if (sp.fgh) node.style.color = sp.fgh;
-      else if (typeof sp.fg === 'number' && sp.fg >= 0 && sp.fg < MIRC_COLORS.length) {
-        node.style.color = MIRC_COLORS[sp.fg];
-      }
+      else if (getMircColor(sp.fg)) node.style.color = getMircColor(sp.fg);
       if (sp.bgh) node.style.background = sp.bgh;
-      else if (typeof sp.bg === 'number' && sp.bg >= 0 && sp.bg < MIRC_COLORS.length) {
-        node.style.background = MIRC_COLORS[sp.bg];
-      }
+      else if (getMircColor(sp.bg)) node.style.background = getMircColor(sp.bg);
       appendLinkedText(node, sp.t || '');
       container.appendChild(node);
     }
@@ -504,7 +530,7 @@
     const row = el('div', rowCls);
     row.appendChild(el('span', 'msg-ts', formatTime(entry.ts)));
 
-    const nickColor = NICK_COLORS[(entry.color || 0) % NICK_COLORS.length];
+    const nickColor = getNickColor(entry.color);
 
     if (isStatusBuf) {
       const gutter = el('div', 'msg-status-gutter');
@@ -702,7 +728,7 @@
         const row = el('div', `member-row${m.away ? ' away' : ''}`);
         row.appendChild(el('span', 'member-pfx', m.prefix || ''));
         const nick = el('span', 'member-nick', m.nick);
-        nick.style.color = NICK_COLORS[m.color % NICK_COLORS.length];
+        nick.style.color = getNickColor(m.color);
         row.appendChild(nick);
         row.onclick = () => insertMention(m.nick);
         row.ondblclick = () => post({ type: 'openQuery', net: state.activeNet, nick: m.nick });
@@ -1183,12 +1209,16 @@
     pv.style.fontSize = `${Math.max(10, Math.min(22, Number($('setFontSize').value) || 13))}px`;
   };
 
-  const selectThemeCard = (theme) => {
-    state.pendingTheme = theme === 'slate' || theme === 'obsidian' ? theme : 'carbon';
+  const selectThemeCard = (theme, livePreview = false) => {
+    state.pendingTheme = normalizeTheme(theme);
     document.querySelectorAll('.theme-card').forEach((c) => {
       c.classList.toggle('active', c.dataset.themePick === state.pendingTheme);
     });
-    applyThemeAttr(state.pendingTheme);
+    const polarityChanged = applyThemeAttr(state.pendingTheme);
+    if (livePreview && polarityChanged) {
+      renderFeed();
+      renderMembers();
+    }
   };
 
   const selectLayoutBtn = (layout, livePreview = false) => {
@@ -1207,10 +1237,12 @@
   const closeSettingsModal = (revert = true) => {
     $('settingsModal').classList.add('hidden');
     if (revert) {
-      applyThemeAttr((state.config.ui && state.config.ui.theme) || 'carbon');
-      if (state.previewLayout) {
-        state.previewLayout = '';
+      const polarityChanged = applyThemeAttr((state.config.ui && state.config.ui.theme) || 'carbon');
+      const layoutChanged = !!state.previewLayout;
+      state.previewLayout = '';
+      if (polarityChanged || layoutChanged) {
         renderFeed();
+        if (polarityChanged) renderMembers();
       }
     }
   };
@@ -1387,6 +1419,7 @@
         state.config = ev.config || state.config;
         applyUiConfig();
         renderFeed();
+        renderMembers();
         break;
       case 'autostartState':
         state.startWithWindows = !!ev.enabled;
@@ -1512,7 +1545,7 @@
       const row = el('div', 'search-hit');
       row.appendChild(el('span', 'mono muted', `${e.target}`));
       const nick = el('span', 'mono', e.sender || 'system');
-      nick.style.color = NICK_COLORS[e.color % NICK_COLORS.length];
+      nick.style.color = getNickColor(e.color);
       row.appendChild(nick);
       row.appendChild(el('span', '', e.text || ''));
       row.onclick = () => selectBuffer(e.net, e.target);
@@ -1682,7 +1715,7 @@
       if (e.target === $('settingsModal')) closeSettingsModal(true);
     };
     document.querySelectorAll('.theme-card').forEach((c) => {
-      c.onclick = () => selectThemeCard(c.dataset.themePick);
+      c.onclick = () => selectThemeCard(c.dataset.themePick, true);
     });
     document.querySelectorAll('.seg-btn[data-layout-pick]').forEach((b) => {
       b.onclick = () => selectLayoutBtn(b.dataset.layoutPick, true);

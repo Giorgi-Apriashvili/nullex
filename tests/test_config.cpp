@@ -34,7 +34,7 @@ TEST_CASE("Config defaults, presets, and atomic save/load round-trip") {
     cfg->ui.compact_mode = true;
     cfg->ui.font_family = "Cascadia Mono";
     cfg->ui.mono_ui = true;
-    cfg->ui.theme = "slate";
+    cfg->ui.theme = "mist";
     cfg->ui.message_layout = "cozy";
     cfg->ui.font_size = 14;
     cfg->ui.highlight_words = {"nullex", "release"};
@@ -52,7 +52,7 @@ TEST_CASE("Config defaults, presets, and atomic save/load round-trip") {
     CHECK(loaded->ui.compact_mode == true);
     CHECK(loaded->ui.font_family == "Cascadia Mono");
     CHECK(loaded->ui.mono_ui == true);
-    CHECK(loaded->ui.theme == "slate");
+    CHECK(loaded->ui.theme == "mist");
     CHECK(loaded->ui.message_layout == "cozy");
     CHECK(loaded->ui.font_size == 14);
     REQUIRE(loaded->ui.highlight_words.size() == 2);

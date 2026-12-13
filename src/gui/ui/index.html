@@ -7,12 +7,20 @@
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+  <svg class="hidden" aria-hidden="true">
+    <symbol id="nullex-mark" viewBox="0 0 100 100">
+      <polygon points="14.0,8.0 21.5,17.8 21.5,86.0 14.0,86.0" fill="currentColor"/>
+      <polygon points="67.0,15.0 74.5,15.0 74.5,94.0 67.0,84.2" fill="currentColor"/>
+      <polygon points="14.0,8.0 21.5,17.8 74.5,85.0 74.5,94.0 67.0,84.2 14.0,17.0" fill="currentColor"/>
+      <polygon points="87.5,14.5 92.8,18.6 34.5,87.0 29.2,82.9" fill="currentColor"/>
+    </symbol>
+  </svg>
   <div id="app" class="app">
     <!-- Left Navigation Rail -->
     <aside id="sidebar" class="sidebar">
       <div class="brand-bar">
         <div class="brand">
-          <img src="/logo.svg" alt="" class="brand-mark" width="22" height="22">
+          <svg class="brand-mark" width="22" height="22" aria-hidden="true"><use href="#nullex-mark"/></svg>
           <span class="brand-word">nullex</span>
           <span class="brand-cursor" aria-hidden="true"></span>
         </div>
@@ -114,7 +122,7 @@
       <!-- Message Feed -->
       <div class="feed-wrap">
         <div id="emptyHero" class="empty-hero hidden">
-          <img src="/logo.svg" alt="Nullex" width="52" height="52" class="hero-mark">
+          <svg class="hero-mark" width="52" height="52" aria-hidden="true"><use href="#nullex-mark"/></svg>
           <div class="hero-brand">nullex<span class="brand-cursor"></span></div>
           <p class="hero-tagline">A protocol. Not a platform.</p>
           <p class="hero-sub">Zero telemetry. Native TLS 1.3. Pure IRC relay.</p>
@@ -259,16 +267,24 @@
               <span>Theme</span>
               <div id="themePicker" class="theme-grid">
                 <button type="button" class="theme-card" data-theme-pick="carbon">
-                  <div class="theme-swatch"><span style="background:#0f1219"></span><span style="background:#141821"></span><i class="sw-accent"></i></div>
+                  <div class="theme-swatch"><span style="background:#0f1219"></span><span style="background:#141821"></span><i class="sw-accent" style="background:#8efac4"></i></div>
                   <strong>Carbon</strong><span>Balanced dark</span>
                 </button>
                 <button type="button" class="theme-card" data-theme-pick="slate">
-                  <div class="theme-swatch"><span style="background:#181c26"></span><span style="background:#1e2330"></span><i class="sw-accent"></i></div>
+                  <div class="theme-swatch"><span style="background:#181c26"></span><span style="background:#1e2330"></span><i class="sw-accent" style="background:#8efac4"></i></div>
                   <strong>Slate</strong><span>Soft charcoal</span>
                 </button>
                 <button type="button" class="theme-card" data-theme-pick="obsidian">
-                  <div class="theme-swatch"><span style="background:#04060b"></span><span style="background:#080b12"></span><i class="sw-accent"></i></div>
+                  <div class="theme-swatch"><span style="background:#04060b"></span><span style="background:#080b12"></span><i class="sw-accent" style="background:#8efac4"></i></div>
                   <strong>Obsidian</strong><span>Deep void black</span>
+                </button>
+                <button type="button" class="theme-card" data-theme-pick="mist">
+                  <div class="theme-swatch"><span style="background:#eef1f6"></span><span style="background:#f8f9fb"></span><i class="sw-accent" style="background:#0d8a5c"></i></div>
+                  <strong>Mist</strong><span>Crisp daylight</span>
+                </button>
+                <button type="button" class="theme-card" data-theme-pick="paper">
+                  <div class="theme-swatch"><span style="background:#ebe7df"></span><span style="background:#f6f3ec"></span><i class="sw-accent" style="background:#0e7c55"></i></div>
+                  <strong>Paper</strong><span>Warm stone</span>
                 </button>
               </div>
             </div>
@@ -345,7 +361,7 @@
           </div>
           <div class="tab-pane hidden" data-pane="about">
             <div class="about-hero">
-              <img src="/logo.svg" alt="" width="40" height="40">
+              <svg class="about-mark" width="40" height="40" aria-hidden="true"><use href="#nullex-mark"/></svg>
               <div>
                 <div class="about-title">nullex<span class="brand-cursor"></span></div>
                 <div class="muted small">Old protocol. New experience. Zero telemetry.</div>
