@@ -15,7 +15,7 @@
 #include <vector>
 
 #ifndef NULLEX_VERSION
-#define NULLEX_VERSION "0.4.0"
+#define NULLEX_VERSION "0.5.0"
 #endif
 
 namespace nullex::update {
@@ -37,7 +37,7 @@ std::optional<Version> parse_version(std::string_view text) {
 
 std::string to_string(const Version& v) { return std::format("{}.{}.{}", v.major, v.minor, v.patch); }
 
-Version current_version() { return parse_version(NULLEX_VERSION).value_or(Version{0, 4, 0}); }
+Version current_version() { return parse_version(NULLEX_VERSION).value_or(Version{0, 5, 0}); }
 
 bool is_safe_release_page(std::string_view url) {
     if (!url.starts_with(releases_url)) return false;
