@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -590,6 +591,216 @@ TEST_CASE("ZNC playback marks backlog, suppresses *** framing, preserves & dedup
         CHECK(saw_live1 == 1);
         CHECK(saw_live3 == 1);
         mgr2.stop();
+    }
+
+    std::filesystem::remove_all(root, ec);
+}
+
+namespace {
+
+class MiniChatHistoryServer {
+public:
+    MiniChatHistoryServer() {
+        WSADATA wsa{};
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+        listen_sock_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = 0;
+        bind(listen_sock_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+        int len = sizeof(addr);
+        getsockname(listen_sock_, reinterpret_cast<sockaddr*>(&addr), &len);
+        port_ = ntohs(addr.sin_port);
+        listen(listen_sock_, 4);
+
+        thread_ = std::jthread([this](std::stop_token st) {
+            while (!st.stop_requested()) {
+                SOCKET c = accept(listen_sock_, nullptr, nullptr);
+                if (c == INVALID_SOCKET) break;
+                serve(c);
+                closesocket(c);
+            }
+        });
+    }
+
+    ~MiniChatHistoryServer() {
+        thread_.request_stop();
+        if (listen_sock_ != INVALID_SOCKET) closesocket(listen_sock_);
+        thread_ = std::jthread{};
+        WSACleanup();
+    }
+
+    [[nodiscard]] std::uint16_t port() const { return port_; }
+    [[nodiscard]] int before_requests() const { return before_reqs_.load(); }
+
+private:
+    static void send_line(SOCKET s, std::string_view line) {
+        std::string out(line);
+        out += "\r\n";
+        ::send(s, out.data(), static_cast<int>(out.size()), 0);
+    }
+
+    void serve(SOCKET c) {
+        LineFramer framer;
+        std::string nick = "giorgi";
+        char buf[4096];
+        for (;;) {
+            const int n = recv(c, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            for (const auto& line : framer.feed(std::string_view(buf, static_cast<std::size_t>(n)))) {
+                auto msg = parse_line(line);
+                if (!msg) continue;
+                if (msg->command == "CAP") {
+                    const auto sub = msg->param(0);
+                    if (sub == "LS") {
+                        send_line(c, ":hist.irc CAP * LS :batch server-time draft/chathistory");
+                    } else if (sub == "REQ") {
+                        send_line(c, std::format(":hist.irc CAP * ACK :{}", msg->trailing()));
+                    } else if (sub == "END") {
+                        send_line(c, std::format(":hist.irc 001 {} :Welcome", nick));
+                        send_line(c, std::format(":{}!u@h JOIN #hist", nick));
+                        send_line(c, std::format(":hist.irc 353 {} = #hist :@alice {}", nick, nick));
+                        send_line(c, std::format(":hist.irc 366 {} #hist :End of /NAMES", nick));
+                    }
+                } else if (msg->command == "NICK") {
+                    nick = std::string(msg->param(0));
+                } else if (msg->command == "CHATHISTORY") {
+                    if (msg->param(0) == "BEFORE" && msg->param(2).starts_with("timestamp=")) {
+                        before_reqs_.fetch_add(1);
+                        send_line(c, ":hist.irc BATCH +ch1 chathistory #hist");
+                        send_line(c, "@batch=ch1;time=2025-03-15T08:00:00.000Z :alice!a@h PRIVMSG #hist :server chathistory 2025-03-15");
+                        send_line(c, ":hist.irc BATCH -ch1");
+                    }
+                } else if (msg->command == "QUIT") {
+                    return;
+                }
+            }
+        }
+    }
+
+    SOCKET listen_sock_ = INVALID_SOCKET;
+    std::uint16_t port_ = 0;
+    std::atomic<int> before_reqs_{0};
+    std::jthread thread_;
+};
+
+} // namespace
+
+TEST_CASE("CHATHISTORY BEFORE pagination and Load Entire Backlog with ZNC daily logs") {
+    MiniChatHistoryServer srv;
+    const auto root = std::filesystem::temp_directory_path() / L"nullex_test_chathistory";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+
+    const auto chan_dir = root / L"logs" / L"histnet" / L"#hist";
+    std::filesystem::create_directories(chan_dir, ec);
+    {
+        std::ofstream f1(chan_dir / L"2025-03-16.log", std::ios::binary);
+        f1 << "[09:00:00] <alice> znc 2025 line 1\n";
+        f1 << "[09:01:00] <bob> znc 2025 line 2\n";
+        f1 << "[09:02:00] <alice> znc 2025 line 3\n";
+
+        std::ofstream f2(chan_dir / L"2026-04-01.log", std::ios::binary);
+        f2 << "[10:00:00] <alice> znc 2026 line 1\n";
+        f2 << "[10:01:00] <bob> znc 2026 line 2\n";
+        f2 << "[10:02:00] <alice> znc 2026 line 3\n";
+    }
+
+    ManagerOptions opts;
+    opts.config_path = root / L"config.json";
+    opts.secrets_path = root / L"secrets.dpapi";
+    opts.logs_dir = root / L"logs";
+    opts.worker_threads = 4;
+    opts.io_threads = 2;
+
+    {
+        IrcManager mgr(opts);
+        std::mutex mu;
+        std::condition_variable cv;
+        mgr.set_callbacks(
+            [&] {
+                std::scoped_lock lock(mu);
+                cv.notify_all();
+            },
+            nullptr);
+
+        REQUIRE(mgr.start().has_value());
+        auto ui = mgr.config_copy().ui;
+        ui.backlog_preload_lines = 2;
+        REQUIRE(mgr.update_ui_config(std::move(ui)).has_value());
+
+        NetworkConfig net;
+        net.id = "histnet";
+        net.name = "HistNet";
+        net.host = "127.0.0.1";
+        net.port = srv.port();
+        net.tls = false;
+        net.nick = "giorgi";
+        REQUIRE(mgr.upsert_network(net, std::nullopt, std::nullopt).has_value());
+
+        mgr.connect_network("histnet");
+
+        auto wait_for_pred = [&](auto pred) {
+            std::unique_lock lock(mu);
+            return cv.wait_for(lock, std::chrono::seconds(6), [&] {
+                return pred(mgr.buffer_messages_json("histnet", "#hist"));
+            });
+        };
+
+        // 1. Auto-preload loads last 2 ZNC lines and reports hasMoreHistory + oldestArchiveDate.
+        REQUIRE(wait_for_pred([](const json::Value& m) {
+            const auto* arr = m.find("entries");
+            if (!arr) return false;
+            bool saw_last = false;
+            for (const auto& e : arr->array_val) {
+                if (e.string_of("text").value_or("") == "znc 2026 line 3") saw_last = true;
+            }
+            return saw_last && m.bool_of("hasMoreHistory").value_or(false) &&
+                   m.string_of("oldestArchiveDate").value_or("") == "2025-03-16" &&
+                   m.bool_of("chathistorySupported").value_or(false);
+        }));
+
+        // 2. Progressive load (page_size=2) pulls next 2 local lines + sends CHATHISTORY BEFORE.
+        mgr.load_buffer_history("histnet", "#hist", false, true, 2);
+        REQUIRE(wait_for_pred([](const json::Value& m) {
+            const auto* arr = m.find("entries");
+            if (!arr) return false;
+            bool saw_local_page2 = false;
+            bool saw_server_ch = false;
+            for (const auto& e : arr->array_val) {
+                const auto t = e.string_of("text").value_or("");
+                if (t == "znc 2025 line 3") saw_local_page2 = true;
+                if (t == "server chathistory 2025-03-15") saw_server_ch = true;
+            }
+            return saw_local_page2 && saw_server_ch;
+        }));
+        CHECK(srv.before_requests() >= 1);
+
+        // 3. Load Entire Backlog pulls remaining 2025-03-16 lines cleanly in chronological order.
+        mgr.load_buffer_history("histnet", "#hist", true, true);
+        REQUIRE(wait_for_pred([](const json::Value& m) {
+            const auto* arr = m.find("entries");
+            if (!arr) return false;
+            bool saw_oldest = false;
+            for (const auto& e : arr->array_val) {
+                if (e.string_of("text").value_or("") == "znc 2025 line 1") saw_oldest = true;
+            }
+            return saw_oldest && !m.bool_of("hasMoreHistory").value_or(true);
+        }));
+
+        const auto final_msgs = mgr.buffer_messages_json("histnet", "#hist");
+        const auto* arr = final_msgs.find("entries");
+        REQUIRE(arr != nullptr);
+        std::int64_t prev_ts = 0;
+        for (const auto& e : arr->array_val) {
+            const std::int64_t ts = e.int_of("ts").value_or(0);
+            CHECK(ts >= prev_ts);
+            prev_ts = ts;
+        }
+        CHECK(arr->array_val.front().string_of("text").value_or("") == "server chathistory 2025-03-15");
+
+        mgr.stop();
     }
 
     std::filesystem::remove_all(root, ec);

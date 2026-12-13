@@ -141,3 +141,153 @@ TEST_CASE("LogStore async .log append, legacy .jsonl compatibility, and parallel
 
     std::filesystem::remove_all(dir, ec);
 }
+
+TEST_CASE("LogStore ZNC daily YYYY-MM-DD.log parsing, cursor pagination, full archive, and custom root") {
+    // 1. Direct ZNC line format parsing with fallback YYYY-MM-DD from filename.
+    {
+        const auto m = LogStore::parse_text_line("[14:23:05] <+alice> hello from znc", "hdb",
+                                                 "#hdb", "2025-03-16");
+        REQUIRE(m.has_value());
+        CHECK(m->kind == EntryKind::message);
+        CHECK(m->sender_prefix == "+");
+        CHECK(m->sender == "alice");
+        CHECK(m->text == "hello from znc");
+
+        const auto j = LogStore::parse_text_line("[14:23:10] *** Joins: bob (b@host.net)", "hdb",
+                                                 "#hdb", "2025-03-16");
+        REQUIRE(j.has_value());
+        CHECK(j->kind == EntryKind::join);
+        CHECK(j->sender == "bob");
+        CHECK(j->text == "bob joined #hdb");
+
+        const auto p = LogStore::parse_text_line(
+            "[14:24:00] *** Parts: bob (b@host.net) (brb coffee)", "hdb", "#hdb", "2025-03-16");
+        REQUIRE(p.has_value());
+        CHECK(p->kind == EntryKind::part);
+        CHECK(p->sender == "bob");
+        CHECK(p->text == "bob left #hdb (brb coffee)");
+
+        const auto q = LogStore::parse_text_line(
+            "[14:25:00] *** Quits: carol (c@h) (Ping timeout: 240 seconds)", "hdb", "#hdb",
+            "2025-03-16");
+        REQUIRE(q.has_value());
+        CHECK(q->kind == EntryKind::quit);
+        CHECK(q->sender == "carol");
+        CHECK(q->text == "carol quit (Ping timeout: 240 seconds)");
+
+        const auto n = LogStore::parse_text_line("[14:26:00] *** alice is now known as alice_afk",
+                                                 "hdb", "#hdb", "2025-03-16");
+        REQUIRE(n.has_value());
+        CHECK(n->kind == EntryKind::nick);
+        CHECK(n->sender == "alice");
+        CHECK(n->text == "alice is now known as alice_afk");
+
+        const auto t = LogStore::parse_text_line(
+            "[14:27:00] *** op changes topic to 'Welcome to 2025'", "hdb", "#hdb", "2025-03-16");
+        REQUIRE(t.has_value());
+        CHECK(t->kind == EntryKind::topic);
+        CHECK(t->sender == "op");
+        CHECK(t->text == "op changed topic to: Welcome to 2025");
+
+        const auto md = LogStore::parse_text_line("[14:28:00] *** op sets mode: +o alice", "hdb",
+                                                  "#hdb", "2025-03-16");
+        REQUIRE(md.has_value());
+        CHECK(md->kind == EntryKind::mode);
+        CHECK(md->sender == "op");
+        CHECK(md->text == "op sets mode +o alice");
+
+        const auto k = LogStore::parse_text_line(
+            "[14:29:00] *** spammer was kicked by op (no spam)", "hdb", "#hdb", "2025-03-16");
+        REQUIRE(k.has_value());
+        CHECK(k->kind == EntryKind::kick);
+        CHECK(k->sender == "op");
+        CHECK(k->text == "op kicked spammer (no spam)");
+    }
+
+    // 2. Multi-year ZNC daily logs + Nullex monthly log mixed in the same month.
+    const auto dir1 = std::filesystem::temp_directory_path() / L"nullex_test_znc_logs_1";
+    const auto dir2 = std::filesystem::temp_directory_path() / L"nullex_test_znc_logs_2";
+    std::error_code ec;
+    std::filesystem::remove_all(dir1, ec);
+    std::filesystem::remove_all(dir2, ec);
+
+    const auto znc_chan = dir2 / L"hdb" / L"#hdb";
+    std::filesystem::create_directories(znc_chan, ec);
+    {
+        std::ofstream f1(znc_chan / L"2025-03-16.log", std::ios::binary);
+        f1 << "[09:00:00] <alice> march 2025 line 1\n";
+        f1 << "[09:05:00] <bob> march 2025 unique needle\n";
+
+        std::ofstream f2(znc_chan / L"2026-03-20.log", std::ios::binary);
+        f2 << "[10:00:00] <alice> march 2026 line 1\n";
+        f2 << "[10:05:00] <bob> march 2026 line 2\n";
+
+        std::ofstream f3(znc_chan / L"2026-04-01.log", std::ios::binary);
+        f3 << "[11:00:00] <alice> april 1 shared line\n";
+        f3 << "[11:05:00] <bob> april 1 second line\n";
+
+        // Overlapping Nullex monthly log in the same month (should deduplicate 11:00:00 line).
+        std::ofstream f4(znc_chan / L"2026-04.log", std::ios::binary);
+        f4 << "[2026-04-01 11:00:00] <alice> april 1 shared line\n";
+        f4 << "[2026-04-02 12:00:00] <giorgi> april 2 newer line\n";
+    }
+
+    ThreadPool pool(4);
+    {
+        LogStore logs(pool, dir1);
+        CHECK(!logs.archive_info_sync("hdb", "#hdb").has_logs);
+
+        // Live switch to custom ZNC log root directory.
+        logs.set_root_dir(dir2);
+        const auto info = logs.archive_info_sync("hdb", "#hdb");
+        CHECK(info.has_logs);
+        CHECK(info.oldest_date == "2025-03-16");
+        CHECK(info.file_count == 4);
+
+        // Page 1: latest 3 entries (april 2, april 1 second, april 1 shared — deduped!).
+        const auto p1 = logs.load_history_sync("hdb", "#hdb", 3);
+        REQUIRE(p1.entries.size() == 3);
+        CHECK(p1.has_more == true);
+        CHECK(p1.oldest_date == "2025-03-16");
+        CHECK(p1.entries[0].text == "april 1 shared line");
+        CHECK(p1.entries[1].text == "april 1 second line");
+        CHECK(p1.entries[2].text == "april 2 newer line");
+
+        // Page 2: next 3 strictly older than page 1's oldest entry.
+        const auto p2 = logs.load_history_sync("hdb", "#hdb", 3, p1.entries.front().timestamp_ms);
+        REQUIRE(p2.entries.size() == 3);
+        CHECK(p2.has_more == true);
+        CHECK(p2.entries[0].text == "march 2025 unique needle");
+        CHECK(p2.entries[1].text == "march 2026 line 1");
+        CHECK(p2.entries[2].text == "march 2026 line 2");
+
+        // Page 3: remaining 1 entry -> has_more becomes false.
+        const auto p3 = logs.load_history_sync("hdb", "#hdb", 3, p2.entries.front().timestamp_ms);
+        REQUIRE(p3.entries.size() == 1);
+        CHECK(p3.has_more == false);
+        CHECK(p3.entries[0].text == "march 2025 line 1");
+
+        // Load entire archive at once (limit == 0): all 7 unique entries in chronological order.
+        const auto all = logs.load_history_sync("hdb", "#hdb", 0);
+        REQUIRE(all.entries.size() == 7);
+        CHECK(all.has_more == false);
+        CHECK(all.truncated == false);
+        CHECK(all.entries.front().text == "march 2025 line 1");
+        CHECK(all.entries.back().text == "april 2 newer line");
+        for (std::size_t i = 1; i < all.entries.size(); ++i) {
+            CHECK(all.entries[i - 1].timestamp_ms < all.entries[i].timestamp_ms);
+        }
+
+        // Parallel Ctrl+F search also indexes ZNC daily .log files.
+        SearchQuery q;
+        q.text = "unique needle";
+        q.network_id = "hdb";
+        const auto hits = logs.search(std::move(q)).get();
+        REQUIRE(hits.size() == 1);
+        CHECK(hits[0].sender == "bob");
+        CHECK(hits[0].target == "#hdb");
+    }
+
+    std::filesystem::remove_all(dir1, ec);
+    std::filesystem::remove_all(dir2, ec);
+}

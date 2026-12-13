@@ -25,6 +25,8 @@ TEST_CASE("Config defaults, presets, and atomic save/load round-trip") {
     CHECK(cfg->ui.mono_ui == false);
     CHECK(cfg->ui.theme == "carbon");
     CHECK(cfg->ui.message_layout == "columns");
+    CHECK(cfg->ui.backlog_preload_lines == 100);
+    CHECK(cfg->ui.log_directory.empty());
 
     // Modify and persist.
     cfg->networks[0].nick = "giorgi";
@@ -37,6 +39,8 @@ TEST_CASE("Config defaults, presets, and atomic save/load round-trip") {
     cfg->ui.theme = "mist";
     cfg->ui.message_layout = "cozy";
     cfg->ui.font_size = 14;
+    cfg->ui.backlog_preload_lines = -1;
+    cfg->ui.log_directory = R"(D:\IRC\ZNCLogs)";
     cfg->ui.highlight_words = {"nullex", "release"};
     REQUIRE(cfg->save(file).has_value());
 
@@ -55,6 +59,8 @@ TEST_CASE("Config defaults, presets, and atomic save/load round-trip") {
     CHECK(loaded->ui.theme == "mist");
     CHECK(loaded->ui.message_layout == "cozy");
     CHECK(loaded->ui.font_size == 14);
+    CHECK(loaded->ui.backlog_preload_lines == -1);
+    CHECK(loaded->ui.log_directory == R"(D:\IRC\ZNCLogs)");
     REQUIRE(loaded->ui.highlight_words.size() == 2);
 
     std::filesystem::remove_all(dir, ec);
