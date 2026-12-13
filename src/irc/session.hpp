@@ -39,6 +39,7 @@ struct BufferState {
     std::string name; // "*status", "#channel", or nick
     bool is_channel = false;
     bool joined = false;
+    bool history_preloaded = false;
     std::string topic;
     std::string topic_by;
     std::string modes;
@@ -64,6 +65,7 @@ struct SessionCallbacks {
     std::function<std::vector<std::string>()> get_ignores;
     std::function<void(std::string nick, bool add)> update_ignore;
     std::function<std::uint32_t()> get_fallback_codepage;
+    std::function<void(std::string net_id, std::string target)> request_preload;
 };
 
 // Single IRC network session with full IRCv3 cap negotiation, SASL, state tracking, and reconnect.
@@ -86,6 +88,7 @@ public:
     void open_query(std::string_view nick);
     void close_buffer(std::string_view target);
     void clear_buffer(std::string_view target);
+    std::size_t merge_history(std::string_view target, std::vector<ChatEntry> entries);
     void tick_1s();
 
     [[nodiscard]] std::string id() const;
@@ -122,13 +125,21 @@ private:
     std::string buffer_key_locked(std::string_view name) const;
     void append_entry_locked(BufferState& buf, EntryKind kind, std::string sender,
                              std::string text, std::int64_t ts_ms, bool highlight, bool self,
-                             std::string msgid, std::vector<core::json::Value>& ui_events);
+                             std::string msgid, std::vector<core::json::Value>& ui_events,
+                             bool backlog = false);
+    [[nodiscard]] bool is_backlog_message_locked(const Message& msg, std::string_view buf_key,
+                                                 std::int64_t ts_ms) const;
+    [[nodiscard]] bool is_duplicate_entry_locked(const BufferState& buf, EntryKind kind,
+                                                 std::string_view sender, std::string_view text,
+                                                 std::int64_t ts_ms, std::string_view msgid) const;
     void sort_member_prefixes_locked(MemberInfo& m) const;
     core::json::Value status_event_locked() const;
     core::json::Value buffers_event_locked() const;
+    core::json::Value buffer_messages_event_locked(const BufferState& buf) const;
     core::json::Value members_event_locked(const BufferState& buf) const;
     void flush_events(std::vector<core::json::Value> ui_events,
-                      std::optional<NotificationEvent> notify);
+                      std::optional<NotificationEvent> notify,
+                      std::vector<std::string> preload_targets = {});
 
     net::IocpTransport& transport_;
     LogStore& logs_;
@@ -162,10 +173,20 @@ private:
     std::int64_t last_ctcp_reply_ms_ = 0;
     int latency_ms_ = -1;
 
+    struct ActiveBatch {
+        std::string type;
+        std::string target;
+        bool is_backlog = false;
+    };
+
     std::uint64_t next_entry_id_ = 1;
+    std::int64_t connected_at_ms_ = 0;
     std::vector<std::string> buffer_order_;
     std::map<std::string, BufferState, std::less<>> buffers_;
     std::set<std::string> names_in_progress_;
+    std::map<std::string, ActiveBatch> active_batches_;
+    std::set<std::string> znc_playback_buffers_;
+    std::vector<std::string> pending_preloads_;
     std::string last_error_;
 };
 

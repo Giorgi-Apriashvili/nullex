@@ -12,11 +12,11 @@ namespace nullex::irc {
 namespace {
 
 constexpr std::string_view wanted_caps[] = {
-    "server-time",      "message-tags", "echo-message",   "multi-prefix",
-    "away-notify",      "account-notify", "extended-join", "chghost",
-    "setname",          "batch",        "draft/chathistory", "msgid",
-    "userhost-in-names", "cap-notify",  "invite-notify",  "standard-replies",
-    "utf8only",
+    "server-time",      "znc.in/server-time-iso", "znc.in/self-message", "message-tags",
+    "echo-message",     "multi-prefix",           "away-notify",         "account-notify",
+    "extended-join",    "chghost",                "setname",             "batch",
+    "draft/chathistory", "msgid",                 "userhost-in-names",   "cap-notify",
+    "invite-notify",    "standard-replies",       "utf8only",
 };
 
 std::int64_t message_timestamp(const Message& msg) {
@@ -87,6 +87,10 @@ BufferState& IrcSession::ensure_buffer_locked(std::string_view name, bool is_cha
     BufferState b;
     b.name = std::string(name);
     b.is_channel = is_channel;
+    if (name != "*status") {
+        b.history_preloaded = true;
+        pending_preloads_.push_back(b.name);
+    }
     auto [inserted, _] = buffers_.emplace(key, std::move(b));
     buffer_order_.push_back(key);
     return inserted->second;
@@ -112,13 +116,53 @@ void IrcSession::send_raw_locked(std::string_view wire_line) {
     }
 }
 
+bool IrcSession::is_backlog_message_locked(const Message& msg, std::string_view buf_key,
+                                           std::int64_t ts_ms) const {
+    if (auto b = msg.tag("batch")) {
+        if (const auto it = active_batches_.find(std::string(*b));
+            it != active_batches_.end() && it->second.is_backlog) {
+            return true;
+        }
+    }
+    if (!buf_key.empty() && znc_playback_buffers_.contains(std::string(buf_key))) {
+        return true;
+    }
+    if (msg.tag("time").has_value() && connected_at_ms_ > 0 &&
+        (core::now_epoch_ms() - connected_at_ms_) < 15'000 &&
+        ts_ms < connected_at_ms_ - 60'000) {
+        return true;
+    }
+    return false;
+}
+
+bool IrcSession::is_duplicate_entry_locked(const BufferState& buf, EntryKind kind,
+                                           std::string_view sender, std::string_view text,
+                                           std::int64_t ts_ms, std::string_view msgid) const {
+    const std::string plain = strip_formatting(text);
+    const std::size_t scan = std::min<std::size_t>(buf.entries.size(), 300);
+    for (std::size_t i = 0; i < scan; ++i) {
+        const auto& ex = buf.entries[buf.entries.size() - 1 - i];
+        if (!msgid.empty() && !ex.msgid.empty() && ex.msgid == msgid) return true;
+        if (ex.kind == kind && isupport_.equals_ci(ex.sender, sender) &&
+            std::abs(ex.timestamp_ms - ts_ms) <= 2'000 && strip_formatting(ex.text) == plain) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void IrcSession::append_entry_locked(BufferState& buf, EntryKind kind, std::string sender,
                                      std::string text, std::int64_t ts_ms, bool highlight,
                                      bool self, std::string msgid,
-                                     std::vector<core::json::Value>& ui_events) {
+                                     std::vector<core::json::Value>& ui_events, bool backlog) {
+    const std::int64_t eff_ts = ts_ms > 0 ? ts_ms : core::now_epoch_ms();
+    if (backlog && is_duplicate_entry_locked(buf, kind, sender, text, eff_ts, msgid)) {
+        return;
+    }
+
     ChatEntry e;
     e.id = next_entry_id_++;
-    e.timestamp_ms = ts_ms > 0 ? ts_ms : core::now_epoch_ms();
+    e.timestamp_ms = eff_ts;
     e.network_id = config_.id;
     e.target = buf.name;
     e.kind = kind;
@@ -127,6 +171,7 @@ void IrcSession::append_entry_locked(BufferState& buf, EntryKind kind, std::stri
     e.msgid = std::move(msgid);
     e.highlight = highlight;
     e.self = self;
+    e.backlog = backlog;
 
     if (buf.is_channel && !e.sender.empty()) {
         if (const auto mit = buf.members.find(isupport_.casefold(e.sender));
@@ -135,24 +180,39 @@ void IrcSession::append_entry_locked(BufferState& buf, EntryKind kind, std::stri
         }
     }
 
-    if (!self && (kind == EntryKind::message || kind == EntryKind::action || kind == EntryKind::notice)) {
+    if (!self && !backlog &&
+        (kind == EntryKind::message || kind == EntryKind::action || kind == EntryKind::notice)) {
         buf.unread++;
         if (highlight) buf.mentions++;
     }
 
-    if (buf.entries.size() >= max_entries_per_buffer) buf.entries.pop_front();
-    buf.entries.push_back(e);
+    const bool out_of_order =
+        backlog && !buf.entries.empty() && e.timestamp_ms < buf.entries.back().timestamp_ms;
+    if (out_of_order) {
+        auto pos = std::upper_bound(
+            buf.entries.begin(), buf.entries.end(), e.timestamp_ms,
+            [](std::int64_t t, const ChatEntry& cur) { return t < cur.timestamp_ms; });
+        buf.entries.insert(pos, e);
+        if (buf.entries.size() > max_entries_per_buffer) buf.entries.pop_front();
+    } else {
+        if (buf.entries.size() >= max_entries_per_buffer) buf.entries.pop_front();
+        buf.entries.push_back(e);
+    }
 
     if (kind == EntryKind::message || kind == EntryKind::action || kind == EntryKind::notice ||
         kind == EntryKind::topic) {
         logs_.append(e);
     }
 
-    ui_events.push_back(core::json::Value::object()
-                            .set("type", core::json::Value::string("entry"))
-                            .set("entry", e.to_json())
-                            .set("unread", core::json::Value::integer(buf.unread))
-                            .set("mentions", core::json::Value::integer(buf.mentions)));
+    if (out_of_order) {
+        ui_events.push_back(buffer_messages_event_locked(buf));
+    } else {
+        ui_events.push_back(core::json::Value::object()
+                                .set("type", core::json::Value::string("entry"))
+                                .set("entry", e.to_json())
+                                .set("unread", core::json::Value::integer(buf.unread))
+                                .set("mentions", core::json::Value::integer(buf.mentions)));
+    }
 }
 
 void IrcSession::connect() {
@@ -174,6 +234,9 @@ void IrcSession::connect() {
         avail_caps_.clear();
         enabled_caps_.clear();
         names_in_progress_.clear();
+        active_batches_.clear();
+        znc_playback_buffers_.clear();
+        connected_at_ms_ = 0;
         tls_info_.reset();
         cap_negotiating_ = false;
         sasl_in_progress_ = false;
@@ -184,8 +247,18 @@ void IrcSession::connect() {
         next_reconnect_ms_ = 0;
         latency_ms_ = -1;
         last_error_.clear();
-        for (auto& [_, buf] : buffers_) {
+        for (auto& [key, buf] : buffers_) {
             if (buf.is_channel) buf.joined = false;
+            if (key != "*status" && !buf.entries.empty()) {
+                bool changed = false;
+                for (auto& e : buf.entries) {
+                    if (!e.backlog) {
+                        e.backlog = true;
+                        changed = true;
+                    }
+                }
+                if (changed) events.push_back(buffer_messages_event_locked(buf));
+            }
         }
         active_nick_ = config_.nick.empty() ? "nullex_user" : config_.nick;
         state_ = ConnState::connecting;
@@ -248,6 +321,9 @@ void IrcSession::disconnect(std::string_view reason) {
         manual_disconnect_ = true;
         next_reconnect_ms_ = 0;
         pre_conn_wire_.clear();
+        active_batches_.clear();
+        znc_playback_buffers_.clear();
+        connected_at_ms_ = 0;
         if (conn_ && conn_->is_open()) {
             const std::string_view msg = reason.empty() ? std::string_view(config_.quit_message) : reason;
             send_raw_locked(format_wire_line("QUIT", {msg}, true));
@@ -319,6 +395,7 @@ void IrcSession::on_transport_connected(std::uint64_t gen, std::optional<net::Tl
 void IrcSession::on_transport_data(std::uint64_t gen, std::span<const std::uint8_t> data) {
     std::vector<core::json::Value> events;
     std::vector<NotificationEvent> notifs;
+    std::vector<std::string> preloads;
     const std::uint32_t fallback_cp =
         callbacks_.get_fallback_codepage ? callbacks_.get_fallback_codepage() : 1252u;
     {
@@ -334,12 +411,17 @@ void IrcSession::on_transport_data(std::uint64_t gen, std::span<const std::uint8
                 if (n) notifs.push_back(std::move(*n));
             }
         }
+        preloads = std::move(pending_preloads_);
+        pending_preloads_.clear();
     }
     for (auto& ev : events) {
         if (callbacks_.emit_ui) callbacks_.emit_ui(std::move(ev));
     }
     for (auto& n : notifs) {
         if (callbacks_.on_notify) callbacks_.on_notify(std::move(n));
+    }
+    if (callbacks_.request_preload) {
+        for (auto& tgt : preloads) callbacks_.request_preload(config_.id, std::move(tgt));
     }
 }
 
@@ -350,6 +432,9 @@ void IrcSession::on_transport_closed(std::uint64_t gen, std::string reason) {
         if (gen != conn_gen_) return;
         conn_.reset();
         pre_conn_wire_.clear();
+        active_batches_.clear();
+        znc_playback_buffers_.clear();
+        connected_at_ms_ = 0;
         tls_info_.reset();
         latency_ms_ = -1;
         for (auto& [_, buf] : buffers_) {
@@ -525,6 +610,23 @@ void IrcSession::handle_privmsg_notice_locked(const Message& msg, bool is_notice
     const std::string buf_name =
         to_chan ? std::string(raw_target)
                 : (self ? std::string(raw_target) : (sender.empty() ? "*status" : sender));
+    const std::string bkey = buffer_key_locked(buf_name);
+
+    // Classic ZNC playback framing without IRCv3 BATCH (*** Buffer Playback... / Playback Complete.).
+    if (!is_notice && sender == "***" && to_chan) {
+        if (body.starts_with("Buffer Playback")) {
+            ensure_buffer_locked(buf_name, true);
+            znc_playback_buffers_.insert(bkey);
+            return;
+        }
+        if (body.starts_with("Playback Complete")) {
+            znc_playback_buffers_.erase(bkey);
+            return;
+        }
+    }
+
+    const std::int64_t ts = message_timestamp(msg);
+    const bool backlog = is_backlog_message_locked(msg, bkey, ts);
 
     // Handle CTCP requests inside PRIVMSG.
     if (!is_notice) {
@@ -535,15 +637,15 @@ void IrcSession::handle_privmsg_notice_locked(const Message& msg, bool is_notice
                 const auto extra = callbacks_.get_highlights ? callbacks_.get_highlights()
                                                              : std::vector<std::string>{};
                 const bool hl = !self && (!to_chan || matches_highlight(plain, active_nick_, extra));
-                append_entry_locked(buf, EntryKind::action, sender, ctcp->params,
-                                    message_timestamp(msg), hl, self,
-                                    std::string(msg.tag("msgid").value_or("")), ui_events);
-                if (hl) {
+                append_entry_locked(buf, EntryKind::action, sender, ctcp->params, ts, hl, self,
+                                    std::string(msg.tag("msgid").value_or("")), ui_events, backlog);
+                if (hl && !backlog) {
                     notify = NotificationEvent{config_.id, config_.name, buf.name, sender,
                                                "* " + sender + " " + plain, !to_chan};
                 }
                 return;
             }
+            if (backlog) return;
             // Automated CTCP replies with flood guard.
             const std::int64_t now = core::now_epoch_ms();
             if (!self && !sender.empty() && now - last_ctcp_reply_ms_ >= 2000) {
@@ -578,10 +680,10 @@ void IrcSession::handle_privmsg_notice_locked(const Message& msg, bool is_notice
     const bool hl = !self && !is_notice && (!to_chan || matches_highlight(plain, active_nick_, extra));
 
     append_entry_locked(buf, is_notice ? EntryKind::notice : EntryKind::message, sender,
-                        std::string(body), message_timestamp(msg), hl, self,
-                        std::string(msg.tag("msgid").value_or("")), ui_events);
+                        std::string(body), ts, hl, self,
+                        std::string(msg.tag("msgid").value_or("")), ui_events, backlog);
 
-    if (hl) {
+    if (hl && !backlog) {
         notify = NotificationEvent{config_.id, config_.name, buf.name, sender, plain, !to_chan};
     }
     ui_events.push_back(buffers_event_locked());
@@ -658,6 +760,7 @@ void IrcSession::handle_numeric_locked(int num, const Message& msg,
     case 1: { // RPL_WELCOME
         if (!msg.params.empty()) active_nick_ = msg.params[0];
         state_ = ConnState::connected;
+        connected_at_ms_ = core::now_epoch_ms();
         reconnect_backoff_s_ = 2;
         append_entry_locked(status, EntryKind::system, {}, std::string(msg.trailing()), ts, false,
                             false, {}, ui_events);
@@ -830,6 +933,24 @@ void IrcSession::handle_message_locked(const Message& msg,
 
     if (msg.command == "AUTHENTICATE") {
         handle_authenticate_locked(msg, ui_events);
+        return;
+    }
+
+    if (msg.command == "BATCH") {
+        const std::string_view ref_arg = msg.param(0);
+        if (ref_arg.size() >= 2 && ref_arg[0] == '+') {
+            const std::string ref(ref_arg.substr(1));
+            const std::string type = core::to_lower_ascii(msg.param(1));
+            ActiveBatch ab;
+            ab.type = type;
+            ab.target = std::string(msg.param(2));
+            ab.is_backlog = (type == "znc.in/playback" || type == "chathistory" ||
+                             type == "draft/chathistory" ||
+                             type.find("playback") != std::string::npos);
+            active_batches_.insert_or_assign(ref, std::move(ab));
+        } else if (ref_arg.size() >= 2 && ref_arg[0] == '-') {
+            active_batches_.erase(std::string(ref_arg.substr(1)));
+        }
         return;
     }
 
@@ -1107,6 +1228,7 @@ void IrcSession::mark_read(std::string_view target) {
 
 void IrcSession::open_query(std::string_view nick) {
     std::vector<core::json::Value> events;
+    std::vector<std::string> preloads;
     {
         std::scoped_lock lock(mutex_);
         auto& b = ensure_buffer_locked(nick, false);
@@ -1115,8 +1237,55 @@ void IrcSession::open_query(std::string_view nick) {
                              .set("type", core::json::Value::string("selectBuffer"))
                              .set("net", core::json::Value::string(config_.id))
                              .set("target", core::json::Value::string(b.name)));
+        preloads = std::move(pending_preloads_);
+        pending_preloads_.clear();
+    }
+    flush_events(std::move(events), std::nullopt, std::move(preloads));
+}
+
+std::size_t IrcSession::merge_history(std::string_view target, std::vector<ChatEntry> entries) {
+    if (entries.empty()) return 0;
+    std::vector<core::json::Value> events;
+    std::size_t added_count = 0;
+    {
+        std::scoped_lock lock(mutex_);
+        auto* buf = find_buffer_locked(target);
+        if (!buf) return 0;
+        buf->history_preloaded = true;
+
+        std::vector<ChatEntry> fresh;
+        fresh.reserve(entries.size());
+        for (auto& e : entries) {
+            e.backlog = true;
+            e.network_id = config_.id;
+            e.target = buf->name;
+            if (is_duplicate_entry_locked(*buf, e.kind, e.sender, e.text, e.timestamp_ms, e.msgid)) {
+                continue;
+            }
+            e.id = next_entry_id_++;
+            fresh.push_back(std::move(e));
+        }
+        added_count = fresh.size();
+        if (added_count == 0) return 0;
+
+        std::vector<ChatEntry> merged;
+        merged.reserve(fresh.size() + buf->entries.size());
+        for (auto& e : fresh) merged.push_back(std::move(e));
+        for (auto& e : buf->entries) merged.push_back(std::move(e));
+        std::ranges::stable_sort(merged, [](const ChatEntry& a, const ChatEntry& b) {
+            return a.timestamp_ms < b.timestamp_ms;
+        });
+
+        const std::size_t start =
+            merged.size() > max_entries_per_buffer ? merged.size() - max_entries_per_buffer : 0;
+        buf->entries.clear();
+        for (std::size_t i = start; i < merged.size(); ++i) {
+            buf->entries.push_back(std::move(merged[i]));
+        }
+        events.push_back(buffer_messages_event_locked(*buf));
     }
     flush_events(std::move(events), std::nullopt);
+    return added_count;
 }
 
 void IrcSession::close_buffer(std::string_view target) {
@@ -1268,18 +1437,28 @@ core::json::Value IrcSession::snapshot_json() const {
     return st;
 }
 
-core::json::Value IrcSession::buffer_messages_json(std::string_view target) const {
-    std::scoped_lock lock(mutex_);
+core::json::Value IrcSession::buffer_messages_event_locked(const BufferState& buf) const {
     using core::json::Value;
     Value arr = Value::array();
+    for (const auto& e : buf.entries) arr.push(e.to_json());
+    return Value::object()
+        .set("type", Value::string("messages"))
+        .set("net", Value::string(config_.id))
+        .set("target", Value::string(buf.name))
+        .set("entries", std::move(arr));
+}
+
+core::json::Value IrcSession::buffer_messages_json(std::string_view target) const {
+    std::scoped_lock lock(mutex_);
     if (const auto it = buffers_.find(buffer_key_locked(target)); it != buffers_.end()) {
-        for (const auto& e : it->second.entries) arr.push(e.to_json());
+        return buffer_messages_event_locked(it->second);
     }
+    using core::json::Value;
     return Value::object()
         .set("type", Value::string("messages"))
         .set("net", Value::string(config_.id))
         .set("target", Value::string(std::string(target)))
-        .set("entries", std::move(arr));
+        .set("entries", Value::array());
 }
 
 core::json::Value IrcSession::buffer_members_json(std::string_view target) const {
@@ -1295,11 +1474,15 @@ core::json::Value IrcSession::buffer_members_json(std::string_view target) const
 }
 
 void IrcSession::flush_events(std::vector<core::json::Value> ui_events,
-                              std::optional<NotificationEvent> notify) {
+                              std::optional<NotificationEvent> notify,
+                              std::vector<std::string> preload_targets) {
     if (callbacks_.emit_ui) {
         for (auto& ev : ui_events) callbacks_.emit_ui(std::move(ev));
     }
     if (notify && callbacks_.on_notify) callbacks_.on_notify(std::move(*notify));
+    if (callbacks_.request_preload) {
+        for (auto& tgt : preload_targets) callbacks_.request_preload(config_.id, std::move(tgt));
+    }
 }
 
 } // namespace nullex::irc

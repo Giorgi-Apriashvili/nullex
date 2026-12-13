@@ -76,6 +76,7 @@ core::json::Value ChatEntry::to_json() const {
                     .set("color", Value::integer(nick_color_index(sender)))
                     .set("highlight", Value::boolean(highlight))
                     .set("self", Value::boolean(self));
+    if (backlog) obj.set("backlog", Value::boolean(true));
     if (!msgid.empty()) obj.set("msgid", Value::string(msgid));
     return obj;
 }
@@ -94,6 +95,7 @@ std::optional<ChatEntry> ChatEntry::from_json(const core::json::Value& v) {
     if (auto s = v.string_of("msgid")) e.msgid = *s;
     if (auto b = v.bool_of("highlight")) e.highlight = *b;
     if (auto b = v.bool_of("self")) e.self = *b;
+    if (auto b = v.bool_of("backlog")) e.backlog = *b;
     return e;
 }
 
@@ -396,37 +398,43 @@ void LogStore::write_batch(const std::vector<ChatEntry>& batch) {
     }
 }
 
+std::vector<ChatEntry> LogStore::load_recent_sync(std::string_view network_id,
+                                                  std::string_view target,
+                                                  std::size_t limit) const {
+    std::vector<ChatEntry> out;
+    if (limit == 0) return out;
+    const auto dir = root_ / core::to_wide(safe_filename(network_id)) /
+                     core::to_wide(safe_filename(target));
+    auto files = sorted_log_files(dir);
+    for (auto it = files.rbegin(); it != files.rend() && out.size() < limit; ++it) {
+        std::ifstream in(*it, std::ios::binary);
+        if (!in) continue;
+        const bool is_jsonl = it->extension() == L".jsonl";
+        std::vector<ChatEntry> file_entries;
+        std::string line;
+        while (std::getline(in, line)) {
+            if (auto e = parse_disk_line(line, is_jsonl, network_id, target)) {
+                e->backlog = true;
+                file_entries.push_back(std::move(*e));
+            }
+        }
+        const std::size_t need = limit - out.size();
+        const std::size_t start = file_entries.size() > need ? file_entries.size() - need : 0;
+        for (std::size_t i = file_entries.size(); i > start; --i) {
+            out.push_back(std::move(file_entries[i - 1]));
+        }
+    }
+    std::ranges::reverse(out);
+    return out;
+}
+
 std::future<std::vector<ChatEntry>> LogStore::load_recent(std::string network_id,
                                                           std::string target,
                                                           std::size_t limit) const {
-    return pool_.submit(
-        core::TaskPriority::normal,
-        [root = root_, net = std::move(network_id), tgt = std::move(target), limit]() {
-            std::vector<ChatEntry> out;
-            if (limit == 0) return out;
-            const auto dir = root / core::to_wide(safe_filename(net)) /
-                             core::to_wide(safe_filename(tgt));
-            auto files = sorted_log_files(dir);
-            for (auto it = files.rbegin(); it != files.rend() && out.size() < limit; ++it) {
-                std::ifstream in(*it, std::ios::binary);
-                if (!in) continue;
-                const bool is_jsonl = it->extension() == L".jsonl";
-                std::vector<ChatEntry> file_entries;
-                std::string line;
-                while (std::getline(in, line)) {
-                    if (auto e = parse_disk_line(line, is_jsonl, net, tgt)) {
-                        file_entries.push_back(std::move(*e));
-                    }
-                }
-                const std::size_t need = limit - out.size();
-                const std::size_t start = file_entries.size() > need ? file_entries.size() - need : 0;
-                for (std::size_t i = file_entries.size(); i > start; --i) {
-                    out.push_back(std::move(file_entries[i - 1]));
-                }
-            }
-            std::ranges::reverse(out);
-            return out;
-        });
+    return pool_.submit(core::TaskPriority::normal,
+                        [this, net = std::move(network_id), tgt = std::move(target), limit]() {
+                            return load_recent_sync(net, tgt, limit);
+                        });
 }
 
 std::future<std::vector<ChatEntry>> LogStore::search(SearchQuery query) const {

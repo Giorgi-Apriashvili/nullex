@@ -47,6 +47,7 @@ struct ChatEntry {
     std::string msgid;         // IRCv3 msgid if present
     bool highlight = false;
     bool self = false;
+    bool backlog = false;
 
     [[nodiscard]] core::json::Value to_json() const;
     [[nodiscard]] static std::optional<ChatEntry> from_json(const core::json::Value& v);
@@ -78,7 +79,10 @@ public:
     // Blocks until all queued log entries have been flushed to disk.
     void flush();
 
-    // Loads up to `limit` most recent messages for a buffer (runs asynchronously on ThreadPool).
+    // Loads up to `limit` most recent messages for a buffer (synchronous helper or async future).
+    [[nodiscard]] std::vector<ChatEntry> load_recent_sync(std::string_view network_id,
+                                                          std::string_view target,
+                                                          std::size_t limit = 150) const;
     [[nodiscard]] std::future<std::vector<ChatEntry>> load_recent(std::string network_id,
                                                                   std::string target,
                                                                   std::size_t limit = 150) const;

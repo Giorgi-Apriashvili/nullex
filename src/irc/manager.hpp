@@ -76,6 +76,8 @@ public:
     [[nodiscard]] std::future<std::vector<ChatEntry>> load_recent_logs(std::string net_id,
                                                                        std::string target,
                                                                        std::size_t limit = 120) const;
+    void preload_buffer_history(std::string net_id, std::string target, std::size_t limit = 100,
+                                bool notify_toast = false);
 
     [[nodiscard]] std::vector<core::json::Value> drain_ui_events(std::size_t max_items = 256);
 

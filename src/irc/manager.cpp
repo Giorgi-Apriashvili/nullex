@@ -68,6 +68,9 @@ std::shared_ptr<IrcSession> IrcManager::make_session(const core::NetworkConfig& 
         std::scoped_lock lock(mutex_);
         return core::codepage_from_name(config_.ui.fallback_encoding);
     };
+    cbs.request_preload = [this](std::string net_id, std::string target) {
+        if (logs_.enabled()) preload_buffer_history(std::move(net_id), std::move(target), 100, false);
+    };
     return std::make_shared<IrcSession>(cfg, transport_, logs_, secrets_, std::move(cbs));
 }
 
@@ -336,6 +339,28 @@ std::future<std::vector<ChatEntry>> IrcManager::load_recent_logs(std::string net
                                                                  std::string target,
                                                                  std::size_t limit) const {
     return logs_.load_recent(std::move(net_id), std::move(target), limit);
+}
+
+void IrcManager::preload_buffer_history(std::string net_id, std::string target, std::size_t limit,
+                                        bool notify_toast) {
+    if (net_id.empty() || target.empty() || limit == 0) return;
+    pool_.post(
+        [this, net = std::move(net_id), tgt = std::move(target), limit, notify_toast]() {
+            auto entries = logs_.load_recent_sync(net, tgt, limit);
+            std::size_t added = 0;
+            if (auto s = find_session(net)) {
+                added = s->merge_history(tgt, std::move(entries));
+            }
+            if (notify_toast) {
+                const std::string text = added > 0
+                                             ? std::format("Loaded {} archived messages", added)
+                                             : "No older archived logs found for this buffer";
+                push_ui_event(core::json::Value::object()
+                                  .set("type", core::json::Value::string("toast"))
+                                  .set("text", core::json::Value::string(text)));
+            }
+        },
+        core::TaskPriority::normal);
 }
 
 std::vector<core::json::Value> IrcManager::drain_ui_events(std::size_t max_items) {

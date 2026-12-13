@@ -647,18 +647,7 @@ private:
         const std::string net = doc.string_of("net").value_or("");
         const std::string tgt = doc.string_of("target").value_or("");
         if (net.empty() || tgt.empty()) return;
-
-        manager_->thread_pool().post([this, net, tgt]() {
-            auto entries = manager_->load_recent_logs(net, tgt, 150).get();
-            core::json::Value arr = core::json::Value::array();
-            for (const auto& e : entries) arr.push(e.to_json());
-            auto resp = core::json::Value::object()
-                            .set("type", core::json::Value::string("historyLoaded"))
-                            .set("net", core::json::Value::string(net))
-                            .set("target", core::json::Value::string(tgt))
-                            .set("entries", std::move(arr));
-            run_on_ui([this, resp = std::move(resp)]() { post_json(resp); });
-        });
+        manager_->preload_buffer_history(net, tgt, 300, true);
     }
 
     void post_update_state(const update::CheckResult& cr) {
