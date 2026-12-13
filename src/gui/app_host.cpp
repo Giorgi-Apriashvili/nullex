@@ -489,6 +489,12 @@ private:
                                                     : "portable"));
             state.set("startWithWindows",
                       core::json::Value::boolean(core::is_autostart_enabled()));
+            state.set("defaultLogsDir",
+                      core::json::Value::string(
+                          core::to_utf8((core::app_data_dir() / L"logs").wstring())));
+            state.set("activeLogsDir",
+                      core::json::Value::string(
+                          core::to_utf8(manager_->active_logs_dir().wstring())));
             post_json(state);
             if (last_update_check_) post_update_state(*last_update_check_);
             flush_ui_events();
@@ -531,6 +537,8 @@ private:
             handle_search_logs(*doc);
         } else if (type == "loadHistory") {
             handle_load_history(*doc);
+        } else if (type == "openLogsFolder") {
+            handle_open_logs_folder(*doc);
         } else if (type == "checkUpdate") {
             check_updates_async(false);
         } else if (type == "installUpdate") {
@@ -647,7 +655,25 @@ private:
         const std::string net = doc.string_of("net").value_or("");
         const std::string tgt = doc.string_of("target").value_or("");
         if (net.empty() || tgt.empty()) return;
-        manager_->preload_buffer_history(net, tgt, 300, true);
+        const bool all = doc.bool_of("all").value_or(false);
+        manager_->load_buffer_history(net, tgt, all, true);
+    }
+
+    void handle_open_logs_folder(const core::json::Value& doc) {
+        const std::string custom = std::string(core::trim(doc.string_of("path").value_or("")));
+        std::filesystem::path dir =
+            custom.empty() ? manager_->active_logs_dir() : std::filesystem::path(core::to_wide(custom));
+        std::error_code ec;
+        if (custom.empty()) {
+            std::filesystem::create_directories(dir, ec);
+        } else if (!std::filesystem::exists(dir, ec)) {
+            post_json(core::json::Value::object()
+                          .set("type", core::json::Value::string("toast"))
+                          .set("level", core::json::Value::string("error"))
+                          .set("text", core::json::Value::string("Log directory does not exist")));
+            return;
+        }
+        ShellExecuteW(nullptr, L"open", dir.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 
     void post_update_state(const update::CheckResult& cr) {

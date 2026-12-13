@@ -69,13 +69,62 @@ std::shared_ptr<IrcSession> IrcManager::make_session(const core::NetworkConfig& 
         return core::codepage_from_name(config_.ui.fallback_encoding);
     };
     cbs.request_preload = [this](std::string net_id, std::string target) {
-        if (logs_.enabled()) preload_buffer_history(std::move(net_id), std::move(target), 100, false);
+        int preload_lines = 100;
+        {
+            std::scoped_lock lock(mutex_);
+            preload_lines = config_.ui.backlog_preload_lines;
+        }
+        if (preload_lines == 0) {
+            pool_.post(
+                [this, net = std::move(net_id), tgt = std::move(target)]() {
+                    if (auto s = find_session(net)) {
+                        const auto info = logs_.archive_info_sync(net, tgt, s->network_name());
+                        s->set_history_meta(tgt, info.has_logs, info.oldest_date);
+                    }
+                },
+                core::TaskPriority::low);
+        } else if (preload_lines < 0) {
+            load_buffer_history(std::move(net_id), std::move(target), true, false);
+        } else {
+            preload_buffer_history(std::move(net_id), std::move(target),
+                                   static_cast<std::size_t>(preload_lines), false);
+        }
     };
     return std::make_shared<IrcSession>(cfg, transport_, logs_, secrets_, std::move(cbs));
 }
 
+std::filesystem::path IrcManager::resolve_logs_dir_locked() const {
+    if (!config_.ui.log_directory.empty()) {
+        return std::filesystem::path(core::to_wide(config_.ui.log_directory));
+    }
+    if (!options_.logs_dir.empty()) return options_.logs_dir;
+    return core::app_data_dir() / L"logs";
+}
+
+void IrcManager::refresh_all_history_meta() {
+    std::vector<std::shared_ptr<IrcSession>> snapshot;
+    {
+        std::scoped_lock lock(mutex_);
+        snapshot.reserve(sessions_.size());
+        for (const auto& [_, s] : sessions_) snapshot.push_back(s);
+    }
+    pool_.post(
+        [this, snapshot = std::move(snapshot)]() {
+            for (const auto& s : snapshot) {
+                const std::string net = s->id();
+                const std::string alt = s->network_name();
+                for (const auto& tgt : s->open_non_status_buffers()) {
+                    const auto info = logs_.archive_info_sync(net, tgt, alt);
+                    s->set_history_meta(tgt, info.has_logs, info.oldest_date);
+                }
+            }
+        },
+        core::TaskPriority::low);
+}
+
 core::Result<> IrcManager::start() {
     std::vector<std::shared_ptr<IrcSession>> to_connect;
+    std::filesystem::path eff_logs_dir;
     {
         std::scoped_lock lock(mutex_);
         if (started_) return {};
@@ -88,6 +137,7 @@ core::Result<> IrcManager::start() {
             config_ = core::Config::defaults();
         }
         logs_.set_enabled(config_.ui.logging_enabled);
+        eff_logs_dir = resolve_logs_dir_locked();
 
         sessions_.clear();
         network_order_.clear();
@@ -99,6 +149,8 @@ core::Result<> IrcManager::start() {
         }
         started_ = true;
     }
+
+    if (eff_logs_dir != logs_.root_dir()) logs_.set_root_dir(std::move(eff_logs_dir));
 
     watchdog_ = std::jthread([this](std::stop_token st) { watchdog_loop(st); });
 
@@ -245,21 +297,39 @@ void IrcManager::close_buffer(std::string_view net_id, std::string_view target) 
 }
 
 void IrcManager::clear_buffer(std::string_view net_id, std::string_view target) {
-    if (auto s = find_session(net_id)) s->clear_buffer(target);
+    if (auto s = find_session(net_id)) {
+        s->clear_buffer(target);
+        if (target != "*status") {
+            pool_.post(
+                [this, s, net = std::string(net_id), tgt = std::string(target)]() {
+                    const auto info = logs_.archive_info_sync(net, tgt, s->network_name());
+                    s->set_history_meta(tgt, info.has_logs, info.oldest_date);
+                },
+                core::TaskPriority::low);
+        }
+    }
 }
 
 core::Result<> IrcManager::update_ui_config(core::UiConfig ui) {
     core::Result<> saved;
+    std::filesystem::path new_logs_dir;
     {
         std::scoped_lock lock(mutex_);
         config_.ui = std::move(ui);
         logs_.set_enabled(config_.ui.logging_enabled);
+        new_logs_dir = resolve_logs_dir_locked();
         saved = config_.save(options_.config_path);
     }
     if (!saved) return saved;
+    if (new_logs_dir != logs_.root_dir()) {
+        logs_.set_root_dir(std::move(new_logs_dir));
+        refresh_all_history_meta();
+    }
     push_ui_event(core::json::Value::object()
                       .set("type", core::json::Value::string("configUpdated"))
-                      .set("config", config_copy().to_json()));
+                      .set("config", config_copy().to_json())
+                      .set("activeLogsDir",
+                           core::json::Value::string(core::to_utf8(logs_.root_dir().wstring()))));
     return {};
 }
 
@@ -346,15 +416,68 @@ void IrcManager::preload_buffer_history(std::string net_id, std::string target, 
     if (net_id.empty() || target.empty() || limit == 0) return;
     pool_.post(
         [this, net = std::move(net_id), tgt = std::move(target), limit, notify_toast]() {
-            auto entries = logs_.load_recent_sync(net, tgt, limit);
+            auto s = find_session(net);
+            const std::string alt = s ? s->network_name() : std::string{};
+            auto page = logs_.load_history_sync(net, tgt, limit, std::nullopt,
+                                                IrcSession::max_full_backlog_entries, alt);
             std::size_t added = 0;
-            if (auto s = find_session(net)) {
-                added = s->merge_history(tgt, std::move(entries));
+            if (s) {
+                added = s->merge_history(tgt, std::move(page.entries), page.has_more,
+                                         page.oldest_date,
+                                         limit > IrcSession::max_entries_per_buffer);
             }
             if (notify_toast) {
                 const std::string text = added > 0
                                              ? std::format("Loaded {} archived messages", added)
                                              : "No older archived logs found for this buffer";
+                push_ui_event(core::json::Value::object()
+                                  .set("type", core::json::Value::string("toast"))
+                                  .set("text", core::json::Value::string(text)));
+            }
+        },
+        core::TaskPriority::normal);
+}
+
+void IrcManager::load_buffer_history(std::string net_id, std::string target, bool load_all,
+                                     bool notify_toast, std::size_t page_size) {
+    if (net_id.empty() || target.empty()) return;
+    pool_.post(
+        [this, net = std::move(net_id), tgt = std::move(target), load_all, notify_toast,
+         page_size]() {
+            auto s = find_session(net);
+            if (!s) return;
+            const std::string alt = s->network_name();
+            const auto oldest_ts = load_all ? std::nullopt : s->oldest_entry_timestamp(tgt);
+            const std::size_t req_limit = load_all ? 0 : std::max<std::size_t>(1, page_size);
+            auto page = logs_.load_history_sync(net, tgt, req_limit, oldest_ts,
+                                                IrcSession::max_full_backlog_entries, alt);
+            const std::size_t added = s->merge_history(tgt, std::move(page.entries), page.has_more,
+                                                       page.oldest_date, true);
+
+            bool asked_server = false;
+            if (notify_toast && (!load_all || added == 0)) {
+                asked_server = s->request_chathistory_before(tgt, 100);
+            }
+
+            if (notify_toast) {
+                std::string text;
+                if (added > 0) {
+                    if (load_all && page.truncated) {
+                        text = std::format("Loaded {} archived messages ({} cap reached)", added,
+                                           IrcSession::max_full_backlog_entries);
+                    } else if (load_all && !page.oldest_date.empty()) {
+                        text = std::format("Loaded {} archived messages (since {})", added,
+                                           page.oldest_date);
+                    } else {
+                        text = std::format("Loaded {} older messages", added);
+                    }
+                } else if (asked_server) {
+                    text = "Requested older history from server...";
+                } else if (load_all && !page.oldest_date.empty()) {
+                    text = std::format("Entire archive already loaded (since {})", page.oldest_date);
+                } else {
+                    text = "No older archived logs found for this buffer";
+                }
                 push_ui_event(core::json::Value::object()
                                   .set("type", core::json::Value::string("toast"))
                                   .set("text", core::json::Value::string(text)));

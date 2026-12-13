@@ -40,6 +40,9 @@ struct BufferState {
     bool is_channel = false;
     bool joined = false;
     bool history_preloaded = false;
+    bool has_more_history = false;
+    std::string oldest_archive_date;
+    std::size_t entry_limit = 4000;
     std::string topic;
     std::string topic_by;
     std::string modes;
@@ -72,6 +75,7 @@ struct SessionCallbacks {
 class IrcSession : public std::enable_shared_from_this<IrcSession> {
 public:
     static constexpr std::size_t max_entries_per_buffer = 4000;
+    static constexpr std::size_t max_full_backlog_entries = 50'000;
 
     IrcSession(core::NetworkConfig config, net::IocpTransport& transport, LogStore& logs,
                const core::SecretStore& secrets, SessionCallbacks callbacks);
@@ -88,10 +92,17 @@ public:
     void open_query(std::string_view nick);
     void close_buffer(std::string_view target);
     void clear_buffer(std::string_view target);
-    std::size_t merge_history(std::string_view target, std::vector<ChatEntry> entries);
+    std::size_t merge_history(std::string_view target, std::vector<ChatEntry> entries,
+                              bool has_more = false, std::string oldest_date = {},
+                              bool allow_expand = false);
+    void set_history_meta(std::string_view target, bool has_more, std::string oldest_date);
+    bool request_chathistory_before(std::string_view target, std::size_t count = 100);
+    [[nodiscard]] std::optional<std::int64_t> oldest_entry_timestamp(std::string_view target) const;
+    [[nodiscard]] std::vector<std::string> open_non_status_buffers() const;
     void tick_1s();
 
     [[nodiscard]] std::string id() const;
+    [[nodiscard]] std::string network_name() const;
     [[nodiscard]] ConnState state() const;
     [[nodiscard]] std::string current_nick() const;
     [[nodiscard]] int latency_ms() const;
@@ -126,7 +137,7 @@ private:
     void append_entry_locked(BufferState& buf, EntryKind kind, std::string sender,
                              std::string text, std::int64_t ts_ms, bool highlight, bool self,
                              std::string msgid, std::vector<core::json::Value>& ui_events,
-                             bool backlog = false);
+                             bool backlog = false, std::string_view batch_ref = {});
     [[nodiscard]] bool is_backlog_message_locked(const Message& msg, std::string_view buf_key,
                                                  std::int64_t ts_ms) const;
     [[nodiscard]] bool is_duplicate_entry_locked(const BufferState& buf, EntryKind kind,
@@ -136,6 +147,7 @@ private:
     core::json::Value status_event_locked() const;
     core::json::Value buffers_event_locked() const;
     core::json::Value buffer_messages_event_locked(const BufferState& buf) const;
+    core::json::Value history_meta_event_locked(const BufferState& buf) const;
     core::json::Value members_event_locked(const BufferState& buf) const;
     void flush_events(std::vector<core::json::Value> ui_events,
                       std::optional<NotificationEvent> notify,
@@ -177,6 +189,8 @@ private:
         std::string type;
         std::string target;
         bool is_backlog = false;
+        bool dirty = false;
+        std::string dirty_target;
     };
 
     std::uint64_t next_entry_id_ = 1;

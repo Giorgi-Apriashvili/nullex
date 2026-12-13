@@ -78,6 +78,10 @@ public:
                                                                        std::size_t limit = 120) const;
     void preload_buffer_history(std::string net_id, std::string target, std::size_t limit = 100,
                                 bool notify_toast = false);
+    void load_buffer_history(std::string net_id, std::string target, bool load_all,
+                             bool notify_toast = true, std::size_t page_size = 300);
+
+    [[nodiscard]] std::filesystem::path active_logs_dir() const { return logs_.root_dir(); }
 
     [[nodiscard]] std::vector<core::json::Value> drain_ui_events(std::size_t max_items = 256);
 
@@ -90,6 +94,8 @@ public:
 private:
     std::shared_ptr<IrcSession> find_session(std::string_view net_id) const;
     std::shared_ptr<IrcSession> make_session(const core::NetworkConfig& cfg);
+    std::filesystem::path resolve_logs_dir_locked() const;
+    void refresh_all_history_meta();
     void push_ui_event(core::json::Value ev);
     void watchdog_loop(std::stop_token st);
 
