@@ -110,6 +110,14 @@ public:
         std::size_t max_full_entries = default_full_history_cap,
         std::string_view alt_network = {}) const;
 
+    // Loads archive entries backwards until `until_ts_ms` plus `context_before` older entries.
+    [[nodiscard]] HistoryPage load_history_until_sync(
+        std::string_view network_id, std::string_view target, std::int64_t until_ts_ms,
+        std::size_t context_before = 50,
+        std::optional<std::int64_t> before_ts = std::nullopt,
+        std::size_t max_full_entries = default_full_history_cap,
+        std::string_view alt_network = {}) const;
+
     // Loads up to `limit` most recent messages for a buffer (synchronous helper or async future).
     [[nodiscard]] std::vector<ChatEntry> load_recent_sync(std::string_view network_id,
                                                           std::string_view target,
@@ -119,6 +127,7 @@ public:
                                                                   std::size_t limit = 150) const;
 
     // Parallel full-text search across log files fanned out over ThreadPool workers.
+    [[nodiscard]] std::vector<ChatEntry> search_sync(const SearchQuery& query) const;
     [[nodiscard]] std::future<std::vector<ChatEntry>> search(SearchQuery query) const;
 
     [[nodiscard]] static std::string safe_filename(std::string_view raw);

@@ -1,10 +1,12 @@
 #include "irc/manager.hpp"
 
 #include "core/util.hpp"
+#include "irc/format.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cstdlib>
 
 namespace nullex::irc {
 
@@ -401,8 +403,102 @@ core::json::Value IrcManager::buffer_members_json(std::string_view net_id,
         .set("members", core::json::Value::array());
 }
 
+namespace {
+
+std::string normalize_search_plain(std::string_view raw) {
+    std::string plain = strip_formatting(raw);
+    for (char& c : plain) {
+        if (c == '\r' || c == '\n' || c == '\0') c = ' ';
+    }
+    return plain;
+}
+
+} // namespace
+
+std::vector<ChatEntry> IrcManager::search_logs_sync(SearchQuery query) const {
+    const std::string needle = core::to_lower_ascii(core::trim(query.text));
+    if (needle.empty() || query.max_results == 0) return {};
+
+    std::vector<core::NetworkConfig> nets_snap;
+    std::map<std::string, std::shared_ptr<IrcSession>, std::less<>> sess_snap;
+    bool include_join_part = true;
+    {
+        std::scoped_lock lock(mutex_);
+        nets_snap = config_.networks;
+        sess_snap = sessions_;
+        include_join_part = config_.ui.show_join_part;
+    }
+
+    auto resolve_net_id = [&](std::string_view raw) -> std::string {
+        if (raw.empty()) return {};
+        if (sess_snap.contains(raw)) return std::string(raw);
+        const std::string safe_raw = LogStore::safe_filename(raw);
+        for (const auto& n : nets_snap) {
+            if (core::iequals_ascii(n.id, raw) || LogStore::safe_filename(n.id) == safe_raw ||
+                LogStore::safe_filename(n.name) == safe_raw) {
+                return n.id;
+            }
+        }
+        return std::string(raw);
+    };
+
+    // 1. Collect live in-memory hits (preserving exact entry.id and millisecond timestamps).
+    std::vector<ChatEntry> mem_hits;
+    if (!query.network_id.empty()) {
+        const std::string resolved = resolve_net_id(query.network_id);
+        if (const auto it = sess_snap.find(resolved); it != sess_snap.end()) {
+            mem_hits = it->second->search_entries(needle, query.target, query.max_results,
+                                                  include_join_part);
+        }
+    } else {
+        for (const auto& [_, s] : sess_snap) {
+            auto part = s->search_entries(needle, query.target, query.max_results, include_join_part);
+            for (auto& e : part) mem_hits.push_back(std::move(e));
+        }
+    }
+
+    // 2. Collect disk hits in parallel via LogStore::search_sync (deadlock-free).
+    auto disk_hits = logs_.search_sync(query);
+
+    std::vector<ChatEntry> merged;
+    merged.reserve(mem_hits.size() + disk_hits.size());
+    std::vector<std::string> mem_plains;
+    mem_plains.reserve(mem_hits.size());
+    for (auto& e : mem_hits) {
+        mem_plains.push_back(normalize_search_plain(e.text));
+        merged.push_back(std::move(e));
+    }
+
+    for (auto& d : disk_hits) {
+        d.network_id = resolve_net_id(d.network_id);
+        if (const auto it = sess_snap.find(d.network_id); it != sess_snap.end()) {
+            d.target = it->second->canonical_buffer_name(d.target);
+        }
+        const std::string d_plain = normalize_search_plain(d.text);
+        bool dup = false;
+        for (std::size_t i = 0; i < mem_plains.size(); ++i) {
+            const auto& m = merged[i];
+            if (std::abs(m.timestamp_ms - d.timestamp_ms) <= 2'000 &&
+                core::iequals_ascii(m.network_id, d.network_id) &&
+                core::iequals_ascii(m.target, d.target) &&
+                core::iequals_ascii(m.sender, d.sender) && mem_plains[i] == d_plain) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) merged.push_back(std::move(d));
+    }
+
+    std::ranges::stable_sort(merged, [](const ChatEntry& a, const ChatEntry& b) {
+        return a.timestamp_ms > b.timestamp_ms;
+    });
+    if (merged.size() > query.max_results) merged.resize(query.max_results);
+    return merged;
+}
+
 std::future<std::vector<ChatEntry>> IrcManager::search_logs(SearchQuery query) const {
-    return logs_.search(std::move(query));
+    return pool_.submit(core::TaskPriority::low,
+                        [this, q = std::move(query)]() mutable { return search_logs_sync(std::move(q)); });
 }
 
 std::future<std::vector<ChatEntry>> IrcManager::load_recent_logs(std::string net_id,
@@ -482,6 +578,50 @@ void IrcManager::load_buffer_history(std::string net_id, std::string target, boo
                                   .set("type", core::json::Value::string("toast"))
                                   .set("text", core::json::Value::string(text)));
             }
+        },
+        core::TaskPriority::normal);
+}
+
+void IrcManager::jump_to_message(std::string net_id, std::string target, std::int64_t ts_ms) {
+    if (net_id.empty() || target.empty()) return;
+    pool_.post(
+        [this, net = std::move(net_id), tgt = std::move(target), ts_ms]() {
+            std::shared_ptr<IrcSession> s = find_session(net);
+            if (!s) {
+                std::scoped_lock lock(mutex_);
+                const std::string safe_net = LogStore::safe_filename(net);
+                for (const auto& n : config_.networks) {
+                    if (core::iequals_ascii(n.id, net) || LogStore::safe_filename(n.id) == safe_net ||
+                        LogStore::safe_filename(n.name) == safe_net) {
+                        if (auto it = sessions_.find(n.id); it != sessions_.end()) s = it->second;
+                        break;
+                    }
+                }
+            }
+            if (!s) return;
+
+            const std::string canon = s->prepare_jump_buffer(tgt);
+            if (s->has_entry_near(canon, ts_ms)) {
+                push_ui_event(s->buffer_messages_json(canon));
+            } else {
+                const auto oldest_ts = s->oldest_entry_timestamp(canon);
+                const std::optional<std::int64_t> before_arg =
+                    (oldest_ts && *oldest_ts > ts_ms + 2'000) ? oldest_ts : std::nullopt;
+                auto page = logs_.load_history_until_sync(
+                    s->id(), canon, ts_ms, 50, before_arg, IrcSession::max_full_backlog_entries,
+                    s->network_name());
+                const std::size_t added = s->merge_history(
+                    canon, std::move(page.entries), page.has_more, page.oldest_date, true);
+                if (added == 0) {
+                    push_ui_event(s->buffer_messages_json(canon));
+                }
+            }
+
+            push_ui_event(core::json::Value::object()
+                              .set("type", core::json::Value::string("jumpResult"))
+                              .set("net", core::json::Value::string(s->id()))
+                              .set("target", core::json::Value::string(canon))
+                              .set("ts", core::json::Value::integer(ts_ms)));
         },
         core::TaskPriority::normal);
 }

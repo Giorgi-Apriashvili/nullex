@@ -1379,6 +1379,86 @@ std::optional<std::int64_t> IrcSession::oldest_entry_timestamp(std::string_view 
     return it->second.entries.front().timestamp_ms;
 }
 
+bool IrcSession::has_entry_near(std::string_view target, std::int64_t ts_ms,
+                                std::int64_t tolerance_ms) const {
+    std::scoped_lock lock(mutex_);
+    const auto it = buffers_.find(buffer_key_locked(target));
+    if (it == buffers_.end() || it->second.entries.empty()) return false;
+    const auto& entries = it->second.entries;
+    const auto pos = std::lower_bound(
+        entries.begin(), entries.end(), ts_ms - tolerance_ms,
+        [](const ChatEntry& cur, std::int64_t bound) { return cur.timestamp_ms < bound; });
+    return pos != entries.end() && pos->timestamp_ms <= ts_ms + tolerance_ms;
+}
+
+std::string IrcSession::canonical_buffer_name(std::string_view target) const {
+    std::scoped_lock lock(mutex_);
+    const auto it = buffers_.find(buffer_key_locked(target));
+    return it == buffers_.end() ? std::string(target) : it->second.name;
+}
+
+std::vector<ChatEntry> IrcSession::search_entries(std::string_view needle_lower,
+                                                  std::string_view target_filter,
+                                                  std::size_t max_results,
+                                                  bool include_join_part) const {
+    std::vector<ChatEntry> out;
+    if (needle_lower.empty() || max_results == 0) return out;
+
+    std::scoped_lock lock(mutex_);
+    auto scan_buf = [&](const BufferState& buf) {
+        for (auto it = buf.entries.rbegin(); it != buf.entries.rend(); ++it) {
+            if (!include_join_part &&
+                (it->kind == EntryKind::join || it->kind == EntryKind::part ||
+                 it->kind == EntryKind::quit)) {
+                continue;
+            }
+            const std::string plain = core::to_lower_ascii(strip_formatting(it->text));
+            const std::string sender = core::to_lower_ascii(it->sender);
+            if (plain.find(needle_lower) != std::string::npos ||
+                sender.find(needle_lower) != std::string::npos) {
+                out.push_back(*it);
+                if (out.size() >= max_results) return;
+            }
+        }
+    };
+
+    if (!target_filter.empty()) {
+        if (const auto it = buffers_.find(buffer_key_locked(target_filter)); it != buffers_.end()) {
+            scan_buf(it->second);
+        }
+    } else {
+        for (const auto& [_, buf] : buffers_) {
+            scan_buf(buf);
+            if (out.size() >= max_results) break;
+        }
+    }
+    return out;
+}
+
+std::string IrcSession::prepare_jump_buffer(std::string_view target) {
+    std::vector<core::json::Value> events;
+    std::string canon;
+    {
+        std::scoped_lock lock(mutex_);
+        const std::string key = buffer_key_locked(target);
+        const bool existed = buffers_.contains(key);
+        auto& buf = ensure_buffer_locked(target, isupport_.is_channel(target));
+        canon = buf.name;
+        if (!existed) {
+            // Suppress default 100-line preload so jump_to_message owns the targeted load.
+            std::erase_if(pending_preloads_,
+                          [&](const std::string& p) { return isupport_.equals_ci(p, canon); });
+        }
+        const bool had_unread = buf.unread != 0 || buf.mentions != 0;
+        buf.unread = 0;
+        buf.mentions = 0;
+        if (!existed || had_unread) events.push_back(buffers_event_locked());
+        events.push_back(members_event_locked(buf));
+    }
+    flush_events(std::move(events), std::nullopt);
+    return canon;
+}
+
 std::vector<std::string> IrcSession::open_non_status_buffers() const {
     std::scoped_lock lock(mutex_);
     std::vector<std::string> out;

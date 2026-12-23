@@ -627,13 +627,18 @@ ArchiveInfo LogStore::archive_info_sync(std::string_view network_id, std::string
     return info;
 }
 
-HistoryPage LogStore::load_history_sync(std::string_view network_id, std::string_view target,
-                                        std::size_t limit, std::optional<std::int64_t> before_ts,
-                                        std::size_t max_full_entries,
-                                        std::string_view alt_network) const {
+namespace {
+
+HistoryPage load_history_impl(const std::filesystem::path& root, std::string_view network_id,
+                              std::string_view target, std::size_t limit,
+                              std::optional<std::int64_t> before_ts,
+                              std::optional<std::int64_t> until_ts, std::size_t context_before,
+                              std::size_t max_full_entries, std::string_view alt_network) {
     HistoryPage page;
-    const std::size_t cap = (limit == 0) ? std::max<std::size_t>(1, max_full_entries) : limit;
-    const auto files = collect_buffer_log_files(root_dir(), network_id, target, alt_network);
+    const bool until_mode = until_ts.has_value();
+    const std::size_t cap =
+        (until_mode || limit == 0) ? std::max<std::size_t>(1, max_full_entries) : limit;
+    const auto files = collect_buffer_log_files(root, network_id, target, alt_network);
     if (files.empty()) return page;
 
     for (const auto& f : files) {
@@ -656,11 +661,13 @@ HistoryPage LogStore::load_history_sync(std::string_view network_id, std::string
 
     std::vector<ChatEntry> reversed_out;
     reversed_out.reserve(std::min<std::size_t>(cap, 4096));
+    std::size_t older_count = 0;
+    bool done = false;
 
     // Walk contiguous month_key groups from newest to oldest so mixed daily YYYY-MM-DD.log
     // and monthly YYYY-MM.log files within the same month stay strictly chronological.
     std::size_t group_end = files.size();
-    while (group_end > 0 && reversed_out.size() < cap) {
+    while (group_end > 0 && !done && reversed_out.size() < cap) {
         const std::string& mkey = files[group_end - 1].month_key;
         std::size_t group_start = group_end - 1;
         while (group_start > 0 && files[group_start - 1].month_key == mkey) {
@@ -709,25 +716,49 @@ HistoryPage LogStore::load_history_sync(std::string_view network_id, std::string
                 group_entries = std::move(deduped);
             }
 
-            const std::size_t need = cap - reversed_out.size();
-            if (group_entries.size() > need) {
-                const std::size_t start = group_entries.size() - need;
-                for (std::size_t i = group_entries.size(); i > start; --i) {
-                    reversed_out.push_back(std::move(group_entries[i - 1]));
+            if (until_mode) {
+                for (std::size_t i = group_entries.size(); i > 0; --i) {
+                    auto& e = group_entries[i - 1];
+                    const std::int64_t ts = e.timestamp_ms;
+                    reversed_out.push_back(std::move(e));
+                    if (ts < *until_ts) {
+                        ++older_count;
+                        if (older_count >= context_before) {
+                            page.has_more = (i - 1 > 0) || has_older_nonempty_file(group_start);
+                            done = true;
+                            break;
+                        }
+                    }
+                    if (reversed_out.size() >= cap) {
+                        if ((i - 1 > 0) || has_older_nonempty_file(group_start)) {
+                            page.truncated = true;
+                            page.has_more = false;
+                        }
+                        done = true;
+                        break;
+                    }
                 }
-                if (limit == 0) page.truncated = true;
-                else page.has_more = true;
-                break;
-            }
-            for (std::size_t i = group_entries.size(); i > 0; --i) {
-                reversed_out.push_back(std::move(group_entries[i - 1]));
-            }
-            if (reversed_out.size() >= cap) {
-                if (has_older_nonempty_file(group_start)) {
+            } else {
+                const std::size_t need = cap - reversed_out.size();
+                if (group_entries.size() > need) {
+                    const std::size_t start = group_entries.size() - need;
+                    for (std::size_t i = group_entries.size(); i > start; --i) {
+                        reversed_out.push_back(std::move(group_entries[i - 1]));
+                    }
                     if (limit == 0) page.truncated = true;
                     else page.has_more = true;
+                    break;
                 }
-                break;
+                for (std::size_t i = group_entries.size(); i > 0; --i) {
+                    reversed_out.push_back(std::move(group_entries[i - 1]));
+                }
+                if (reversed_out.size() >= cap) {
+                    if (has_older_nonempty_file(group_start)) {
+                        if (limit == 0) page.truncated = true;
+                        else page.has_more = true;
+                    }
+                    break;
+                }
             }
         }
         group_end = group_start;
@@ -736,6 +767,25 @@ HistoryPage LogStore::load_history_sync(std::string_view network_id, std::string
     std::ranges::reverse(reversed_out);
     page.entries = std::move(reversed_out);
     return page;
+}
+
+} // namespace
+
+HistoryPage LogStore::load_history_sync(std::string_view network_id, std::string_view target,
+                                        std::size_t limit, std::optional<std::int64_t> before_ts,
+                                        std::size_t max_full_entries,
+                                        std::string_view alt_network) const {
+    return load_history_impl(root_dir(), network_id, target, limit, before_ts, std::nullopt, 0,
+                             max_full_entries, alt_network);
+}
+
+HistoryPage LogStore::load_history_until_sync(std::string_view network_id, std::string_view target,
+                                              std::int64_t until_ts_ms, std::size_t context_before,
+                                              std::optional<std::int64_t> before_ts,
+                                              std::size_t max_full_entries,
+                                              std::string_view alt_network) const {
+    return load_history_impl(root_dir(), network_id, target, 0, before_ts, until_ts_ms,
+                             context_before, max_full_entries, alt_network);
 }
 
 std::vector<ChatEntry> LogStore::load_recent_sync(std::string_view network_id,
@@ -754,95 +804,98 @@ std::future<std::vector<ChatEntry>> LogStore::load_recent(std::string network_id
                         });
 }
 
-std::future<std::vector<ChatEntry>> LogStore::search(SearchQuery query) const {
-    return pool_.submit(core::TaskPriority::low, [this, q = std::move(query)]() {
-        std::vector<ChatEntry> results;
-        const std::string needle = core::to_lower_ascii(core::trim(q.text));
-        if (needle.empty() || q.max_results == 0) return results;
+std::vector<ChatEntry> LogStore::search_sync(const SearchQuery& q) const {
+    std::vector<ChatEntry> results;
+    const std::string needle = core::to_lower_ascii(core::trim(q.text));
+    if (needle.empty() || q.max_results == 0) return results;
 
-        std::vector<LogFileInfo> files;
-        const auto cur_root = root_dir();
-        std::error_code ec;
-        if (!std::filesystem::exists(cur_root, ec)) return results;
+    std::vector<LogFileInfo> files;
+    const auto cur_root = root_dir();
+    std::error_code ec;
+    if (!std::filesystem::exists(cur_root, ec)) return results;
 
-        if (!q.network_id.empty() && !q.target.empty()) {
-            files = collect_buffer_log_files(cur_root, q.network_id, q.target, {});
-        } else {
-            const auto base = q.network_id.empty()
-                                  ? cur_root
-                                  : cur_root / core::to_wide(safe_filename(q.network_id));
-            if (std::filesystem::exists(base, ec)) {
-                for (const auto& entry : std::filesystem::recursive_directory_iterator(base, ec)) {
-                    if (entry.is_regular_file() && is_log_extension(entry.path())) {
-                        files.push_back(inspect_log_file(entry.path()));
-                    }
+    if (!q.network_id.empty() && !q.target.empty()) {
+        files = collect_buffer_log_files(cur_root, q.network_id, q.target, {});
+    } else {
+        const auto base = q.network_id.empty()
+                              ? cur_root
+                              : cur_root / core::to_wide(safe_filename(q.network_id));
+        if (std::filesystem::exists(base, ec)) {
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(base, ec)) {
+                if (entry.is_regular_file() && is_log_extension(entry.path())) {
+                    files.push_back(inspect_log_file(entry.path()));
                 }
             }
         }
+    }
 
-        if (files.empty()) return results;
+    if (files.empty()) return results;
 
-        // Deadlock-free parallel work-sharing across ThreadPool workers:
-        // helper tasks and this task share an atomic cursor over `files`, so progress is
-        // guaranteed even if all other pool workers are occupied.
-        auto shared_files = std::make_shared<std::vector<LogFileInfo>>(std::move(files));
-        auto cursor = std::make_shared<std::atomic<std::size_t>>(0);
-        auto scan_worker = [shared_files, cursor, needle, cap = q.max_results,
-                            net_hint = q.network_id, tgt_hint = q.target]() {
-            std::vector<ChatEntry> local;
-            for (;;) {
-                const std::size_t idx = cursor->fetch_add(1, std::memory_order_relaxed);
-                if (idx >= shared_files->size()) break;
-                const auto& finfo = (*shared_files)[idx];
-                std::ifstream in(finfo.path, std::ios::binary);
-                if (!in) continue;
-                const std::string fallback_net =
-                    net_hint.empty() ? net_from_dir_name(finfo.path) : net_hint;
-                const std::string fallback_tgt =
-                    tgt_hint.empty() ? target_from_dir_name(finfo.path) : tgt_hint;
-                std::string line;
-                while (std::getline(in, line)) {
-                    if (line.empty()) continue;
-                    if (core::to_lower_ascii(line).find(needle) == std::string::npos) continue;
-                    auto entry = parse_disk_line(line, finfo.is_jsonl, fallback_net, fallback_tgt,
-                                                 finfo.fallback_date);
-                    if (!entry) continue;
-                    const std::string plain = core::to_lower_ascii(strip_formatting(entry->text));
-                    const std::string sender = core::to_lower_ascii(entry->sender);
-                    if (plain.find(needle) != std::string::npos ||
-                        sender.find(needle) != std::string::npos) {
-                        local.push_back(std::move(*entry));
-                        if (local.size() >= cap) break;
-                    }
+    // Deadlock-free parallel work-sharing across ThreadPool workers:
+    // helper tasks and this task share an atomic cursor over `files`, so progress is
+    // guaranteed even if all other pool workers are occupied.
+    auto shared_files = std::make_shared<std::vector<LogFileInfo>>(std::move(files));
+    auto cursor = std::make_shared<std::atomic<std::size_t>>(0);
+    auto scan_worker = [shared_files, cursor, needle, cap = q.max_results,
+                        net_hint = q.network_id, tgt_hint = q.target]() {
+        std::vector<ChatEntry> local;
+        for (;;) {
+            const std::size_t idx = cursor->fetch_add(1, std::memory_order_relaxed);
+            if (idx >= shared_files->size()) break;
+            const auto& finfo = (*shared_files)[idx];
+            std::ifstream in(finfo.path, std::ios::binary);
+            if (!in) continue;
+            const std::string fallback_net =
+                net_hint.empty() ? net_from_dir_name(finfo.path) : net_hint;
+            const std::string fallback_tgt =
+                tgt_hint.empty() ? target_from_dir_name(finfo.path) : tgt_hint;
+            std::string line;
+            while (std::getline(in, line)) {
+                if (line.empty()) continue;
+                if (core::to_lower_ascii(line).find(needle) == std::string::npos) continue;
+                auto entry = parse_disk_line(line, finfo.is_jsonl, fallback_net, fallback_tgt,
+                                             finfo.fallback_date);
+                if (!entry) continue;
+                const std::string plain = core::to_lower_ascii(strip_formatting(entry->text));
+                const std::string sender = core::to_lower_ascii(entry->sender);
+                if (plain.find(needle) != std::string::npos ||
+                    sender.find(needle) != std::string::npos) {
+                    local.push_back(std::move(*entry));
+                    if (local.size() >= cap) break;
                 }
             }
-            return local;
-        };
-
-        const std::size_t max_helpers = pool_.worker_count() > 1 ? pool_.worker_count() - 1 : 0;
-        const std::size_t helpers =
-            shared_files->size() > 1 ? std::min<std::size_t>(shared_files->size() - 1, max_helpers)
-                                     : 0;
-        std::vector<std::future<std::vector<ChatEntry>>> futs;
-        futs.reserve(helpers);
-        for (std::size_t i = 0; i < helpers; ++i) {
-            futs.push_back(pool_.submit(core::TaskPriority::low, scan_worker));
         }
+        return local;
+    };
 
-        // Participate directly on the current worker, then collect helper shards.
-        auto own = scan_worker();
-        for (auto& e : own) results.push_back(std::move(e));
-        for (auto& fut : futs) {
-            auto part = fut.get();
-            for (auto& e : part) results.push_back(std::move(e));
-        }
+    const std::size_t max_helpers = pool_.worker_count() > 1 ? pool_.worker_count() - 1 : 0;
+    const std::size_t helpers =
+        shared_files->size() > 1 ? std::min<std::size_t>(shared_files->size() - 1, max_helpers)
+                                 : 0;
+    std::vector<std::future<std::vector<ChatEntry>>> futs;
+    futs.reserve(helpers);
+    for (std::size_t i = 0; i < helpers; ++i) {
+        futs.push_back(pool_.submit(core::TaskPriority::low, scan_worker));
+    }
 
-        std::ranges::stable_sort(results, [](const ChatEntry& a, const ChatEntry& b) {
-            return a.timestamp_ms > b.timestamp_ms;
-        });
-        if (results.size() > q.max_results) results.resize(q.max_results);
-        return results;
+    // Participate directly on the current worker, then collect helper shards.
+    auto own = scan_worker();
+    for (auto& e : own) results.push_back(std::move(e));
+    for (auto& fut : futs) {
+        auto part = fut.get();
+        for (auto& e : part) results.push_back(std::move(e));
+    }
+
+    std::ranges::stable_sort(results, [](const ChatEntry& a, const ChatEntry& b) {
+        return a.timestamp_ms > b.timestamp_ms;
     });
+    if (results.size() > q.max_results) results.resize(q.max_results);
+    return results;
+}
+
+std::future<std::vector<ChatEntry>> LogStore::search(SearchQuery query) const {
+    return pool_.submit(core::TaskPriority::low,
+                        [this, q = std::move(query)]() { return search_sync(q); });
 }
 
 } // namespace nullex::irc

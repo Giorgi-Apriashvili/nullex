@@ -535,6 +535,8 @@ private:
             handle_save_ui_config(*doc);
         } else if (type == "searchLogs") {
             handle_search_logs(*doc);
+        } else if (type == "jumpToMessage") {
+            handle_jump_to_message(*doc);
         } else if (type == "loadHistory") {
             handle_load_history(*doc);
         } else if (type == "openLogsFolder") {
@@ -640,7 +642,7 @@ private:
         const std::int64_t req_id = doc.int_of("reqId").value_or(0);
 
         manager_->thread_pool().post([this, q = std::move(q), req_id]() mutable {
-            auto hits = manager_->search_logs(std::move(q)).get();
+            auto hits = manager_->search_logs_sync(std::move(q));
             core::json::Value arr = core::json::Value::array();
             for (const auto& h : hits) arr.push(h.to_json());
             auto resp = core::json::Value::object()
@@ -649,6 +651,14 @@ private:
                             .set("entries", std::move(arr));
             run_on_ui([this, resp = std::move(resp)]() { post_json(resp); });
         });
+    }
+
+    void handle_jump_to_message(const core::json::Value& doc) {
+        const std::string net = doc.string_of("net").value_or("");
+        const std::string tgt = doc.string_of("target").value_or("");
+        const std::int64_t ts = doc.int_of("ts").value_or(0);
+        if (net.empty() || tgt.empty()) return;
+        manager_->jump_to_message(net, tgt, ts);
     }
 
     void handle_load_history(const core::json::Value& doc) {

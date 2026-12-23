@@ -72,6 +72,7 @@ public:
     [[nodiscard]] core::json::Value buffer_members_json(std::string_view net_id,
                                                         std::string_view target) const;
 
+    [[nodiscard]] std::vector<ChatEntry> search_logs_sync(SearchQuery query) const;
     [[nodiscard]] std::future<std::vector<ChatEntry>> search_logs(SearchQuery query) const;
     [[nodiscard]] std::future<std::vector<ChatEntry>> load_recent_logs(std::string net_id,
                                                                        std::string target,
@@ -80,6 +81,7 @@ public:
                                 bool notify_toast = false);
     void load_buffer_history(std::string net_id, std::string target, bool load_all,
                              bool notify_toast = true, std::size_t page_size = 300);
+    void jump_to_message(std::string net_id, std::string target, std::int64_t ts_ms);
 
     [[nodiscard]] std::filesystem::path active_logs_dir() const { return logs_.root_dir(); }
 
@@ -100,7 +102,7 @@ private:
     void watchdog_loop(std::stop_token st);
 
     ManagerOptions options_;
-    core::ThreadPool pool_;
+    mutable core::ThreadPool pool_;
     net::IocpTransport transport_;
     LogStore logs_;
     core::SecretStore secrets_;

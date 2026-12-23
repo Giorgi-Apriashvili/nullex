@@ -98,6 +98,14 @@ public:
     void set_history_meta(std::string_view target, bool has_more, std::string oldest_date);
     bool request_chathistory_before(std::string_view target, std::size_t count = 100);
     [[nodiscard]] std::optional<std::int64_t> oldest_entry_timestamp(std::string_view target) const;
+    [[nodiscard]] bool has_entry_near(std::string_view target, std::int64_t ts_ms,
+                                      std::int64_t tolerance_ms = 2'000) const;
+    [[nodiscard]] std::string canonical_buffer_name(std::string_view target) const;
+    [[nodiscard]] std::vector<ChatEntry> search_entries(std::string_view needle_lower,
+                                                        std::string_view target_filter,
+                                                        std::size_t max_results,
+                                                        bool include_join_part = true) const;
+    std::string prepare_jump_buffer(std::string_view target);
     [[nodiscard]] std::vector<std::string> open_non_status_buffers() const;
     void tick_1s();
 
