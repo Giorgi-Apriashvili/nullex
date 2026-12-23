@@ -537,15 +537,33 @@ input:focus, select:focus { border-color: var(--mint); box-shadow: 0 0 0 2px var
 .search-results { max-height: 210px; overflow-y: auto; margin-top: 8px; display: flex; flex-direction: column; gap: 3px; }
 .search-hit {
   display: grid;
-  grid-template-columns: 70px 100px 1fr;
-  gap: 8px;
-  padding: 5px 8px;
+  grid-template-columns: auto minmax(64px, 112px) minmax(60px, 108px) 1fr;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 9px;
   border-radius: 6px;
+  border-left: 2px solid transparent;
   font-size: 12px;
   cursor: pointer;
-  user-select: text;
+  user-select: none;
 }
 .search-hit:hover { background: var(--bg-hover); }
+.search-hit.active { background: var(--bg-active); border-left-color: var(--mint); }
+.search-hit-ts { font-size: 11px; white-space: nowrap; }
+.search-hit-target,
+.search-hit-nick,
+.search-hit-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-hit-nick { font-weight: 600; }
+.search-mark {
+  background: rgba(var(--mint-rgb), 0.22);
+  color: inherit;
+  padding: 0 2px;
+  border-radius: 3px;
+}
 
 /* Feed */
 .feed-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -593,6 +611,20 @@ input:focus, select:focus { border-color: var(--mint); box-shadow: 0 0 0 2px var
 .msg-row.highlight { background: rgba(var(--mint-rgb), 0.09); border-left-color: var(--mint); }
 .msg-row.ev-topic { background: rgba(var(--mint-rgb), 0.05); }
 .msg-row.error-row { background: rgba(var(--rose-rgb), 0.07); border-left-color: var(--rose); }
+
+@keyframes jumpPulse {
+  0%   { background: rgba(var(--mint-rgb), 0.25); }
+  60%  { background: rgba(var(--mint-rgb), 0.14); }
+  100% { background: rgba(var(--mint-rgb), 0.03); }
+}
+.msg-row.jump-flash {
+  opacity: 1;
+  border-left-color: var(--mint);
+  animation: jumpPulse 2.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.msg-row.jump-flash .msg-nick,
+.msg-row.jump-flash .msg-prefix { filter: none; }
+.msg-row.jump-flash.grouped .msg-ts { opacity: 0.9; }
 
 .live-divider {
   display: flex;

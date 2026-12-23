@@ -291,3 +291,48 @@ TEST_CASE("LogStore ZNC daily YYYY-MM-DD.log parsing, cursor pagination, full ar
     std::filesystem::remove_all(dir1, ec);
     std::filesystem::remove_all(dir2, ec);
 }
+
+TEST_CASE("LogStore load_history_until_sync loads target timestamp plus older context") {
+    const auto dir = std::filesystem::temp_directory_path() / L"nullex_test_history_until";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+
+    const auto chan_dir = dir / L"hdb" / L"#hdb";
+    std::filesystem::create_directories(chan_dir, ec);
+    {
+        std::ofstream f1(chan_dir / L"2025-03-16.log", std::ios::binary);
+        f1 << "[09:00:00] <alice> march 2025 older 1\n";
+        f1 << "[09:05:00] <bob> march 2025 older 2\n";
+
+        std::ofstream f2(chan_dir / L"2026-03-20.log", std::ios::binary);
+        f2 << "[10:00:00] <alice> march 2026 line 1\n";
+        f2 << "[10:05:00] <bob> march 2026 line 2\n";
+
+        std::ofstream f3(chan_dir / L"2026-04-01.log", std::ios::binary);
+        f3 << "[11:00:00] <alice> april 2026 line 1\n";
+        f3 << "[11:05:00] <bob> april 2026 line 2\n";
+    }
+
+    ThreadPool pool(4);
+    {
+        LogStore logs(pool, dir);
+        const auto parsed_target =
+            LogStore::parse_text_line("[10:05:00] <bob> march 2026 line 2", "hdb", "#hdb", "2026-03-20");
+        REQUIRE(parsed_target.has_value());
+
+        // Request history back to march 2026 line 2 plus 1 older context line.
+        const auto page = logs.load_history_until_sync("hdb", "#hdb", parsed_target->timestamp_ms, 1);
+        REQUIRE(page.entries.size() == 4);
+        CHECK(page.has_more == true);
+        CHECK(page.oldest_date == "2025-03-16");
+        CHECK(page.entries[0].text == "march 2026 line 1");
+        CHECK(page.entries[1].text == "march 2026 line 2");
+        CHECK(page.entries[2].text == "april 2026 line 1");
+        CHECK(page.entries[3].text == "april 2026 line 2");
+        for (std::size_t i = 1; i < page.entries.size(); ++i) {
+            CHECK(page.entries[i - 1].timestamp_ms < page.entries[i].timestamp_ms);
+        }
+    }
+
+    std::filesystem::remove_all(dir, ec);
+}

@@ -805,3 +805,167 @@ TEST_CASE("CHATHISTORY BEFORE pagination and Load Entire Backlog with ZNC daily 
 
     std::filesystem::remove_all(root, ec);
 }
+
+TEST_CASE("Search merges live in-memory entries and jump_to_message loads archived context") {
+    const std::string sasl_b64 = base64_encode(std::string("giorgi\0giorgi\0secret42", 22));
+    MiniIrcServer srv(sasl_b64);
+
+    const auto root = std::filesystem::temp_directory_path() / L"nullex_test_search_jump";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+
+    const auto chan_dir = root / L"logs" / L"jumpnet" / L"#nullex";
+    std::filesystem::create_directories(chan_dir, ec);
+    {
+        std::ofstream f1(chan_dir / L"2025-03-16.log", std::ios::binary);
+        f1 << "[09:00:00] <alice> ancient context before\n";
+        f1 << "[09:01:00] <bob> ancient needle 2025\n";
+        f1 << "[09:02:00] <alice> ancient context after\n";
+
+        std::ofstream f2(chan_dir / L"2026-04-01.log", std::ios::binary);
+        f2 << "[10:00:00] <alice> recent line 1\n";
+        f2 << "[10:01:00] <bob> recent line 2\n";
+        f2 << "[10:02:00] <alice> recent line 3\n";
+        f2 << "[10:03:00] <bob> recent line 4\n";
+        f2 << "[10:04:00] <alice> recent line 5\n";
+    }
+
+    ManagerOptions opts;
+    opts.config_path = root / L"config.json";
+    opts.secrets_path = root / L"secrets.dpapi";
+    opts.logs_dir = root / L"logs";
+    opts.worker_threads = 4;
+    opts.io_threads = 2;
+
+    {
+        IrcManager mgr(opts);
+        std::mutex mu;
+        std::condition_variable cv;
+        mgr.set_callbacks(
+            [&] {
+                std::scoped_lock lock(mu);
+                cv.notify_all();
+            },
+            nullptr);
+
+        REQUIRE(mgr.start().has_value());
+        auto ui = mgr.config_copy().ui;
+        ui.backlog_preload_lines = 2;
+        ui.logging_enabled = false; // Confirm live in-memory search works even with disk logging off!
+        REQUIRE(mgr.update_ui_config(std::move(ui)).has_value());
+
+        NetworkConfig net;
+        net.id = "jumpnet";
+        net.name = "JumpNet";
+        net.host = "127.0.0.1";
+        net.port = srv.port();
+        net.tls = false;
+        net.nick = "giorgi";
+        net.sasl = SaslMechanism::plain;
+        net.sasl_username = "giorgi";
+        net.auto_join = {"#nullex"};
+        REQUIRE(mgr.upsert_network(net, "secret42", std::nullopt).has_value());
+
+        mgr.connect_network("jumpnet");
+
+        auto wait_for_pred = [&](auto pred) {
+            std::unique_lock lock(mu);
+            return cv.wait_for(lock, std::chrono::seconds(6), [&] {
+                return pred(mgr.buffer_messages_json("jumpnet", "#nullex"));
+            });
+        };
+
+        // Wait for live welcome message + preloaded recent line 5.
+        REQUIRE(wait_for_pred([](const json::Value& m) {
+            const auto* arr = m.find("entries");
+            if (!arr) return false;
+            bool saw_live = false;
+            bool saw_recent = false;
+            for (const auto& e : arr->array_val) {
+                const auto t = e.string_of("text").value_or("");
+                if (t.find("welcome!") != std::string::npos) saw_live = true;
+                if (t == "recent line 5") saw_recent = true;
+            }
+            return saw_live && saw_recent;
+        }));
+
+        // 1. Live in-memory search finds "welcome!" with exact id > 0 even when logging_enabled == false.
+        {
+            SearchQuery q;
+            q.text = "welcome!";
+            q.network_id = "jumpnet";
+            q.target = "#nullex";
+            const auto hits = mgr.search_logs_sync(std::move(q));
+            REQUIRE(hits.size() == 1);
+            CHECK(hits[0].id > 0);
+            CHECK(hits[0].sender == "alice");
+        }
+
+        // 2. Disk search finds "ancient needle 2025", which is NOT yet in the 2-line preloaded buffer.
+        std::int64_t ancient_ts = 0;
+        {
+            SearchQuery q;
+            q.text = "ancient needle 2025";
+            q.network_id = "jumpnet";
+            q.target = "#nullex";
+            const auto hits = mgr.search_logs_sync(std::move(q));
+            REQUIRE(hits.size() == 1);
+            CHECK(hits[0].sender == "bob");
+            ancient_ts = hits[0].timestamp_ms;
+        }
+        {
+            const auto cur = mgr.buffer_messages_json("jumpnet", "#nullex");
+            const auto* arr = cur.find("entries");
+            REQUIRE(arr != nullptr);
+            bool already_there = false;
+            for (const auto& e : arr->array_val) {
+                if (e.string_of("text").value_or("") == "ancient needle 2025") already_there = true;
+            }
+            CHECK(!already_there);
+        }
+
+        // 3. jump_to_message loads archived history back through ancient_ts + older context cleanly.
+        mgr.jump_to_message("jumpnet", "#nullex", ancient_ts);
+        REQUIRE(wait_for_pred([](const json::Value& m) {
+            const auto* arr = m.find("entries");
+            if (!arr) return false;
+            bool saw_target = false;
+            bool saw_before = false;
+            for (const auto& e : arr->array_val) {
+                const auto t = e.string_of("text").value_or("");
+                if (t == "ancient needle 2025") saw_target = true;
+                if (t == "ancient context before") saw_before = true;
+            }
+            return saw_target && saw_before;
+        }));
+
+        // Confirm chronological ordering and zero duplicates after jump + re-search.
+        const auto after = mgr.buffer_messages_json("jumpnet", "#nullex");
+        const auto* arr = after.find("entries");
+        REQUIRE(arr != nullptr);
+        std::int64_t prev_ts = 0;
+        int needle_count = 0;
+        for (const auto& e : arr->array_val) {
+            const std::int64_t ts = e.int_of("ts").value_or(0);
+            CHECK(ts >= prev_ts);
+            prev_ts = ts;
+            if (e.string_of("text").value_or("") == "ancient needle 2025") ++needle_count;
+        }
+        CHECK(needle_count == 1);
+
+        // Searching again now deduplicates in-memory + disk hit into exactly 1 result with id > 0!
+        {
+            SearchQuery q;
+            q.text = "ancient needle 2025";
+            q.network_id = "jumpnet";
+            q.target = "#nullex";
+            const auto hits = mgr.search_logs_sync(std::move(q));
+            REQUIRE(hits.size() == 1);
+            CHECK(hits[0].id > 0);
+        }
+
+        mgr.stop();
+    }
+
+    std::filesystem::remove_all(root, ec);
+}

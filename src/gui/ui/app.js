@@ -126,12 +126,17 @@
     history: new Map(),    // "net\0target" -> { items: [], idx: 0 }
     drafts: new Map(),     // "net\0target" -> string
     pendingHistoryAnchor: null,
+    pendingJump: null,
+    jumpFlashTimer: null,
+    programmaticJumpUntil: 0,
     stickToBottom: true,
     sidebarVisible: true,
     membersVisible: true,
     update: null,
     updateDismissed: false,
     searchReqId: 0,
+    searchHits: [],
+    searchIdx: -1,
     activeTheme: 'carbon',
     pendingTheme: 'carbon',
     pendingLayout: 'columns',
@@ -559,6 +564,8 @@
     ].filter(Boolean).join(' ');
 
     const row = el('div', rowCls);
+    row._entry = entry;
+    if (entry.id) row.dataset.entryId = String(entry.id);
     row.appendChild(el('span', 'msg-ts', formatTime(entry.ts)));
 
     const nickColor = getNickColor(entry.color);
@@ -753,6 +760,155 @@
     }
   };
 
+  const normalizeSearchText = (s) =>
+    stripIrcFormatting(s || '').replace(/[\r\n\0]/g, ' ').trim();
+
+  const formatSearchTime = (ms) => {
+    if (!ms) return '';
+    const today = localDateKey(Date.now());
+    const dKey = localDateKey(ms);
+    return dKey === today ? formatTime(ms) : `${dKey} ${formatTime(ms)}`;
+  };
+
+  const appendMarkedText = (container, text, query) => {
+    const clean = normalizeSearchText(text);
+    const q = (query || '').trim();
+    if (!q) {
+      container.textContent = clean;
+      return;
+    }
+    const lower = clean.toLowerCase();
+    const qLower = q.toLowerCase();
+    let pos = 0;
+    let idx;
+    while ((idx = lower.indexOf(qLower, pos)) !== -1) {
+      if (idx > pos) container.appendChild(document.createTextNode(clean.slice(pos, idx)));
+      container.appendChild(el('mark', 'search-mark', clean.slice(idx, idx + q.length)));
+      pos = idx + q.length;
+    }
+    if (pos < clean.length) container.appendChild(document.createTextNode(clean.slice(pos)));
+  };
+
+  const findMatchingRow = (feed, jump) => {
+    if (!feed || !jump) return null;
+    const rows = feed.getElementsByClassName('msg-row');
+    if (jump.id > 0) {
+      for (let i = 0; i < rows.length; i++) {
+        const e = rows[i]._entry;
+        if (e && e.id === jump.id) return rows[i];
+      }
+    }
+    const wantSender = (jump.sender || '').toLowerCase();
+    const wantText = normalizeSearchText(jump.text);
+    const wantTs = jump.ts || 0;
+    let bestExact = null;
+    let bestExactDiff = Infinity;
+    let bestLoose = null;
+    let bestLooseDiff = Infinity;
+    for (let i = 0; i < rows.length; i++) {
+      const e = rows[i]._entry;
+      if (!e) continue;
+      const diff = Math.abs((e.ts || 0) - wantTs);
+      if (diff > 3000) continue;
+      const sender = (e.sender || '').toLowerCase();
+      if (wantSender && sender !== wantSender) continue;
+      const text = normalizeSearchText(e.text);
+      if (diff <= 2000 && text === wantText) {
+        if (diff < bestExactDiff) {
+          bestExact = rows[i];
+          bestExactDiff = diff;
+        }
+      } else if (wantText && (text.includes(wantText) || wantText.includes(text))) {
+        if (diff < bestLooseDiff) {
+          bestLoose = rows[i];
+          bestLooseDiff = diff;
+        }
+      }
+    }
+    return bestExact || bestLoose;
+  };
+
+  const flashJumpedRow = (row) => {
+    if (!row) return;
+    clearTimeout(state.jumpFlashTimer);
+    $('messageFeed').querySelectorAll('.msg-row.jump-flash').forEach((n) => n.classList.remove('jump-flash'));
+    void row.offsetWidth;
+    row.classList.add('jump-flash');
+    state.jumpFlashTimer = setTimeout(() => row.classList.remove('jump-flash'), 2200);
+  };
+
+  const scrollRowIntoFeed = (feed, row, smooth) => {
+    const feedRect = feed.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const offsetInFeed = (rowRect.top - feedRect.top) + feed.scrollTop;
+    const idealTop = offsetInFeed - Math.max(0, (feed.clientHeight - rowRect.height) / 2);
+    const maxTop = Math.max(0, feed.scrollHeight - feed.clientHeight);
+    const clampedTop = Math.max(0, Math.min(maxTop, Math.round(idealTop)));
+    const willStick = maxTop - clampedTop < 32;
+    state.stickToBottom = willStick;
+    $('btnJumpLatest').classList.toggle('hidden', willStick);
+    if (smooth) {
+      if (!willStick) state.programmaticJumpUntil = performance.now() + 480;
+      feed.scrollTo({ top: clampedTop, behavior: 'smooth' });
+    } else {
+      feed.scrollTop = clampedTop;
+    }
+    flashJumpedRow(row);
+  };
+
+  const setActiveSearchHit = (idx) => {
+    state.searchIdx = idx;
+    const rows = $('searchResults').querySelectorAll('.search-hit');
+    rows.forEach((r, i) => {
+      const on = i === idx;
+      r.classList.toggle('active', on);
+      if (on) r.scrollIntoView({ block: 'nearest' });
+    });
+  };
+
+  const jumpToSearchResult = (hit, idx = -1) => {
+    if (!hit || !hit.net || !hit.target) return;
+    if (idx >= 0) setActiveSearchHit(idx);
+    const feed = $('messageFeed');
+    const sameBuf =
+      hit.net === state.activeNet &&
+      hit.target.toLowerCase() === state.activeTarget.toLowerCase();
+
+    if (sameBuf) {
+      const row = findMatchingRow(feed, hit);
+      if (row) {
+        state.pendingJump = null;
+        scrollRowIntoFeed(feed, row, true);
+        return;
+      }
+    }
+
+    state.pendingJump = {
+      net: hit.net,
+      target: hit.target,
+      id: hit.id || 0,
+      ts: hit.ts || 0,
+      sender: hit.sender || '',
+      text: hit.text || '',
+      kind: hit.kind || 'message',
+      awaitingHost: true,
+    };
+    state.stickToBottom = false;
+
+    if (!sameBuf) {
+      saveActiveDraft();
+      closeComplete();
+      state.activeNet = hit.net;
+      state.activeTarget = hit.target;
+      restoreActiveDraft();
+      renderSidebar();
+      renderHeader();
+      renderFeed();
+      renderMembers();
+    }
+    post({ type: 'jumpToMessage', net: hit.net, target: hit.target, ts: hit.ts || 0, id: hit.id || 0 });
+  };
+
   const renderFeed = () => {
     applyFeedClasses();
     const feed = $('messageFeed');
@@ -802,7 +958,17 @@
     }
     feed.innerHTML = '';
     feed.appendChild(frag);
-    if (anchor) {
+    const pendingMatch =
+      state.pendingJump &&
+      state.pendingJump.net === state.activeNet &&
+      state.pendingJump.target.toLowerCase() === state.activeTarget.toLowerCase();
+    if (pendingMatch) {
+      const targetRow = findMatchingRow(feed, state.pendingJump);
+      if (targetRow) {
+        scrollRowIntoFeed(feed, targetRow, false);
+        if (!state.pendingJump.awaitingHost) state.pendingJump = null;
+      }
+    } else if (anchor) {
       const delta = feed.scrollHeight - anchor.prevScrollHeight;
       feed.scrollTop = Math.max(0, anchor.prevScrollTop + delta);
       state.stickToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 32;
@@ -938,6 +1104,7 @@
   const selectBuffer = (netId, target) => {
     saveActiveDraft();
     closeComplete();
+    state.pendingJump = null;
     state.activeNet = netId;
     state.activeTarget = target;
     state.stickToBottom = true;
@@ -947,6 +1114,13 @@
     renderHeader();
     renderFeed();
     renderMembers();
+    if (
+      !$('searchDrawer').classList.contains('hidden') &&
+      $('searchScope').value === 'buffer' &&
+      $('searchInput').value.trim()
+    ) {
+      runSearch();
+    }
     $('composerInput').focus();
   };
 
@@ -1660,9 +1834,38 @@
           chathistorySupported: !!ev.chathistorySupported,
           cap: Math.min(50000, Math.max(4000, entries.length + 1000)),
         });
+        if (
+          state.pendingJump &&
+          state.pendingJump.net === ev.net &&
+          state.pendingJump.target.toLowerCase() === ev.target.toLowerCase()
+        ) {
+          state.pendingJump.awaitingHost = false;
+        }
         if (ev.net === state.activeNet && ev.target.toLowerCase() === state.activeTarget.toLowerCase()) {
           renderFeed();
           renderHeader();
+        }
+        break;
+      }
+      case 'jumpResult': {
+        if (
+          state.pendingJump &&
+          state.pendingJump.net === ev.net &&
+          state.pendingJump.target.toLowerCase() === ev.target.toLowerCase()
+        ) {
+          const failedJump = state.pendingJump;
+          state.pendingJump = null;
+          if (ev.net === state.activeNet && ev.target.toLowerCase() === state.activeTarget.toLowerCase()) {
+            const feed = $('messageFeed');
+            const row = findMatchingRow(feed, failedJump);
+            if (row) {
+              scrollRowIntoFeed(feed, row, false);
+            } else if (shouldHideEvent(failedJump)) {
+              showToast('Join/part events are currently hidden in Settings');
+            } else {
+              showToast('Message could not be located in the active buffer view');
+            }
+          }
         }
         break;
       }
@@ -1744,20 +1947,30 @@
   const renderSearchResults = (entries) => {
     const box = $('searchResults');
     box.innerHTML = '';
+    state.searchHits = entries;
+    state.searchIdx = -1;
     if (!entries.length) {
       box.appendChild(el('div', 'muted small', 'No matching messages found.'));
       return;
     }
-    for (const e of entries) {
+    const query = $('searchInput').value.trim();
+    entries.forEach((e, idx) => {
       const row = el('div', 'search-hit');
-      row.appendChild(el('span', 'mono muted', `${e.target}`));
-      const nick = el('span', 'mono', e.sender || 'system');
+      row.appendChild(el('span', 'search-hit-ts mono muted', formatSearchTime(e.ts)));
+      const tgt = el('span', 'search-hit-target mono muted', `${e.target}`);
+      tgt.title = e.target;
+      row.appendChild(tgt);
+      const nick = el('span', 'search-hit-nick mono', e.sender || 'system');
       nick.style.color = getNickColor(e.color);
+      nick.title = e.sender || 'system';
       row.appendChild(nick);
-      row.appendChild(el('span', '', e.text || ''));
-      row.onclick = () => selectBuffer(e.net, e.target);
+      const txt = el('span', 'search-hit-text');
+      appendMarkedText(txt, e.text || '', query);
+      txt.title = normalizeSearchText(e.text || '');
+      row.appendChild(txt);
+      row.onclick = () => jumpToSearchResult(e, idx);
       box.appendChild(row);
-    }
+    });
   };
 
   // --- Resizable Panes ---
@@ -1848,7 +2061,37 @@
     $('btnCloseSearch').onclick = closeSearchDrawer;
     $('searchInput').oninput = () => {
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(runSearch, 140);
+      searchTimer = setTimeout(() => {
+        searchTimer = null;
+        runSearch();
+      }, 140);
+    };
+    $('searchInput').onkeydown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeSearchDrawer();
+      } else if (e.key === 'ArrowDown') {
+        if (!state.searchHits.length) return;
+        e.preventDefault();
+        const next = (state.searchIdx + 1) % state.searchHits.length;
+        jumpToSearchResult(state.searchHits[next], next);
+      } else if (e.key === 'ArrowUp') {
+        if (!state.searchHits.length) return;
+        e.preventDefault();
+        const prev = state.searchIdx <= 0 ? state.searchHits.length - 1 : state.searchIdx - 1;
+        jumpToSearchResult(state.searchHits[prev], prev);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (searchTimer) {
+          clearTimeout(searchTimer);
+          searchTimer = null;
+          runSearch();
+        } else if (state.searchHits.length) {
+          const idx = state.searchIdx >= 0 ? state.searchIdx : 0;
+          jumpToSearchResult(state.searchHits[idx], idx);
+        }
+      }
     };
     $('searchScope').onchange = runSearch;
     $('membersFilter').oninput = renderMembers;
@@ -1856,13 +2099,16 @@
     $('btnSend').onclick = sendComposer;
     $('btnJumpLatest').onclick = () => {
       const feed = $('messageFeed');
+      state.programmaticJumpUntil = 0;
       feed.scrollTop = feed.scrollHeight;
       state.stickToBottom = true;
       $('btnJumpLatest').classList.add('hidden');
     };
     $('messageFeed').onscroll = () => {
       const f = $('messageFeed');
-      state.stickToBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 32;
+      const nearBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 32;
+      if (performance.now() < state.programmaticJumpUntil && !state.stickToBottom) return;
+      state.stickToBottom = nearBottom;
       if (state.stickToBottom) $('btnJumpLatest').classList.add('hidden');
     };
 
